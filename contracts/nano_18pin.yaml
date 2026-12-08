@@ -1,0 +1,245 @@
+# ChipCheck Experiment Contract — Arduino Nano 18-Pin Interaction Fault Test
+#
+# Canonical 18-pin pool (D0/D1 UART and A0/A1 are excluded):
+#   D2..D13 and A2..A7
+# Any 1 of these 18 pins is chosen in the UI as the testing/output pin
+# (default D10), and the remaining 17 pins act as 0-3.3 V PWM inputs.
+#
+# When a non-default output pin is chosen in the UI / API, backend/campaign_manager.py
+# builds the matching 17-input contract dynamically from this base contract.
+
+contract_id: "nano_18pin_v1"
+version: "1.0"
+name: "Arduino Nano 18-Pin Interaction Fault Test (17 Inputs + 1 Selectable Output)"
+description: >
+  Discovers the 17D voltage interaction fault box across 17 Arduino Nano input
+  pins (D2..D13 and A2..A7 excluding the selected testing/output pin, default D10;
+  A0 and A1 are excluded).
+
+# ---------------------------------------------------------------------------
+# Parameters — default 17 input pins (D2..D13, A2..A7 excluding D10)
+# ---------------------------------------------------------------------------
+parameters:
+  - name: D2
+    type: continuous
+    low: 0.0
+    high: 3.3
+    step: 0.012941176470588235
+    default: 1.6564705882352942
+    description: "Nano pin D2 (0-3.3 V equivalent)"
+
+  - name: D3
+    type: continuous
+    low: 0.0
+    high: 3.3
+    step: 0.012941176470588235
+    default: 1.6564705882352942
+    description: "Nano pin D3 (0-3.3 V equivalent)"
+
+  - name: D4
+    type: continuous
+    low: 0.0
+    high: 3.3
+    step: 0.012941176470588235
+    default: 1.6564705882352942
+    description: "Nano pin D4 (0-3.3 V equivalent)"
+
+  - name: D5
+    type: continuous
+    low: 0.0
+    high: 3.3
+    step: 0.012941176470588235
+    default: 1.6564705882352942
+    description: "Nano pin D5 (0-3.3 V equivalent)"
+
+  - name: D6
+    type: continuous
+    low: 0.0
+    high: 3.3
+    step: 0.012941176470588235
+    default: 1.6564705882352942
+    description: "Nano pin D6 (0-3.3 V equivalent)"
+
+  - name: D7
+    type: continuous
+    low: 0.0
+    high: 3.3
+    step: 0.012941176470588235
+    default: 1.6564705882352942
+    description: "Nano pin D7 (0-3.3 V equivalent)"
+
+  - name: D8
+    type: continuous
+    low: 0.0
+    high: 3.3
+    step: 0.012941176470588235
+    default: 1.6564705882352942
+    description: "Nano pin D8 (0-3.3 V equivalent)"
+
+  - name: D9
+    type: continuous
+    low: 0.0
+    high: 3.3
+    step: 0.012941176470588235
+    default: 1.6564705882352942
+    description: "Nano pin D9 (0-3.3 V equivalent)"
+
+  - name: D11
+    type: continuous
+    low: 0.0
+    high: 3.3
+    step: 0.012941176470588235
+    default: 1.6564705882352942
+    description: "Nano pin D11 (0-3.3 V equivalent)"
+
+  - name: D12
+    type: continuous
+    low: 0.0
+    high: 3.3
+    step: 0.012941176470588235
+    default: 1.6564705882352942
+    description: "Nano pin D12 (0-3.3 V equivalent)"
+
+  - name: D13
+    type: continuous
+    low: 0.0
+    high: 3.3
+    step: 0.012941176470588235
+    default: 1.6564705882352942
+    description: "Nano pin D13 (0-3.3 V equivalent)"
+
+  - name: A2
+    type: continuous
+    low: 0.0
+    high: 3.3
+    step: 0.012941176470588235
+    default: 1.6564705882352942
+    description: "Nano pin A2 (0-3.3 V equivalent)"
+
+  - name: A3
+    type: continuous
+    low: 0.0
+    high: 3.3
+    step: 0.012941176470588235
+    default: 1.6564705882352942
+    description: "Nano pin A3 (0-3.3 V equivalent)"
+
+  - name: A4
+    type: continuous
+    low: 0.0
+    high: 3.3
+    step: 0.012941176470588235
+    default: 1.6564705882352942
+    description: "Nano pin A4 (0-3.3 V equivalent)"
+
+  - name: A5
+    type: continuous
+    low: 0.0
+    high: 3.3
+    step: 0.012941176470588235
+    default: 1.6564705882352942
+    description: "Nano pin A5 (0-3.3 V equivalent)"
+
+  - name: A6
+    type: continuous
+    low: 0.0
+    high: 3.3
+    step: 0.012941176470588235
+    default: 1.6564705882352942
+    description: "Nano pin A6 (0-3.3 V equivalent)"
+
+  - name: A7
+    type: continuous
+    low: 0.0
+    high: 3.3
+    step: 0.012941176470588235
+    default: 1.6564705882352942
+    description: "Nano pin A7 (0-3.3 V equivalent)"
+
+# ---------------------------------------------------------------------------
+# Cross-parameter constraints
+# ---------------------------------------------------------------------------
+constraints: []
+
+# ---------------------------------------------------------------------------
+# Required measurements
+# ---------------------------------------------------------------------------
+required_measurements:
+  - output_working
+
+# ---------------------------------------------------------------------------
+# Functional requirements
+# ---------------------------------------------------------------------------
+requirements:
+  - name: output_functional
+    metric: output_working
+    operator: ">="
+    threshold: 1
+    description: "Selected testing/output pin must be functioning correctly (1 = working, 0 = failed)"
+    is_primary: true
+
+# ---------------------------------------------------------------------------
+# Safety limits
+# ---------------------------------------------------------------------------
+safety_limits:
+  - parameter: D2
+    min_value: 0.0
+    max_value: 3.3
+  - parameter: D3
+    min_value: 0.0
+    max_value: 3.3
+  - parameter: D4
+    min_value: 0.0
+    max_value: 3.3
+  - parameter: D5
+    min_value: 0.0
+    max_value: 3.3
+  - parameter: D6
+    min_value: 0.0
+    max_value: 3.3
+  - parameter: D7
+    min_value: 0.0
+    max_value: 3.3
+  - parameter: D8
+    min_value: 0.0
+    max_value: 3.3
+  - parameter: D9
+    min_value: 0.0
+    max_value: 3.3
+  - parameter: D11
+    min_value: 0.0
+    max_value: 3.3
+  - parameter: D12
+    min_value: 0.0
+    max_value: 3.3
+  - parameter: D13
+    min_value: 0.0
+    max_value: 3.3
+  - parameter: A2
+    min_value: 0.0
+    max_value: 3.3
+  - parameter: A3
+    min_value: 0.0
+    max_value: 3.3
+  - parameter: A4
+    min_value: 0.0
+    max_value: 3.3
+  - parameter: A5
+    min_value: 0.0
+    max_value: 3.3
+  - parameter: A6
+    min_value: 0.0
+    max_value: 3.3
+  - parameter: A7
+    min_value: 0.0
+    max_value: 3.3
+
+# ---------------------------------------------------------------------------
+# Budget and stopping conditions
+# ---------------------------------------------------------------------------
+budget: 1000
+
+stopping_conditions:
+  max_confirmed_failures: 3
+  max_consecutive_passes: 100
+  safety_abort: true

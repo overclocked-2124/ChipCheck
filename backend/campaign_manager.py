@@ -26,10 +26,112 @@ from chipcheck.models import (
     ExperimentConfig,
     ExperimentContract,
     OracleOutcome,
+    ParamType,
+    ParameterDef,
+    SafetyLimit,
 )
 from chipcheck.oracle import evaluate
+from raspberry_code.nano_driver import (
+    ALL_NANO_PINS,
+    MockNanoDriver,
+    format_arduino_pin,
+    parse_arduino_pin,
+)
 
 logger = logging.getLogger(__name__)
+
+LEGACY_4PIN_FAULT_BOXES: tuple[tuple[tuple[int, int], ...], ...] = (
+    ((62, 193), (78, 216), (39, 193), (54, 185)),
+)
+
+
+def normalize_nano_pin(pin_spec: str) -> str:
+    """Validate and normalize an Arduino Nano pin within the 18-pin pool."""
+    pin_num = parse_arduino_pin(pin_spec)
+    label = format_arduino_pin(pin_num)
+    if label not in ALL_NANO_PINS:
+        raise ValueError(f"Pin {label!r} is not in allowed pool {list(ALL_NANO_PINS)}")
+    return label
+
+
+def build_18pin_contract(base_contract: ExperimentContract, output_pin: str) -> ExperimentContract:
+    """Build a 17-input ExperimentContract excluding the chosen testing/output pin."""
+    out_label = normalize_nano_pin(output_pin)
+    step = 3.3 / 255
+    default_v = 128 * step
+    input_pins = [pin for pin in ALL_NANO_PINS if pin != out_label]
+
+    parameters = [
+        ParameterDef(
+            name=pin,
+            param_type=ParamType.CONTINUOUS,
+            low=0.0,
+            high=3.3,
+            step=step,
+            default=default_v,
+            description=f"Nano pin {pin} (0-3.3 V equivalent)",
+        )
+        for pin in input_pins
+    ]
+    safety_limits = [
+        SafetyLimit(
+            parameter=pin,
+            min_value=0.0,
+            max_value=3.3,
+            description=f"Pin {pin} voltage in safe 0-3.3 V range",
+        )
+        for pin in input_pins
+    ]
+    return ExperimentContract(
+        contract_id=base_contract.contract_id,
+        version=base_contract.version,
+        name=base_contract.name,
+        description=base_contract.description,
+        parameters=parameters,
+        constraints=list(base_contract.constraints),
+        requirements=list(base_contract.requirements),
+        safety_limits=safety_limits,
+        required_measurements=list(base_contract.required_measurements),
+        budget=base_contract.budget,
+        stopping_conditions=dict(base_contract.stopping_conditions),
+    )
+
+
+def _fallback_bench_config(output_pin: str) -> dict[str, Any]:
+    out_label = normalize_nano_pin(output_pin)
+    input_pins = [pin for pin in ALL_NANO_PINS if pin != out_label]
+    return {
+        "all_pins": list(ALL_NANO_PINS),
+        "output_pin": out_label,
+        "input_pins": input_pins,
+        "inputs": {
+            pin: {
+                "name": pin,
+                "role": "input",
+                "kind": "led",
+                "pin": pin,
+                "pin_number": parse_arduino_pin(pin),
+                "mode": "pwm",
+                "unit": "V",
+                "min": 0.0,
+                "max": 3.3,
+                "raw_max": 255,
+            }
+            for pin in input_pins
+        },
+        "outputs": {
+            "out_led": {
+                "name": "out_led",
+                "role": "output",
+                "kind": "led",
+                "pin": out_label,
+                "pin_number": parse_arduino_pin(out_label),
+                "mode": "digital",
+                "unit": "bool",
+                "metric_name": "output_working",
+            }
+        },
+    }
 
 
 def _utc_now_iso() -> str:
@@ -65,6 +167,7 @@ def _synthesize_channels(
     config: ExperimentConfig,
     exec_result: ExecutionResult,
     verdict_outcome: OracleOutcome,
+    output_pin: Optional[str] = None,
 ) -> list[dict[str, Any]]:
     channels: list[dict[str, Any]] = []
     for pdef in contract.parameters:
@@ -96,7 +199,7 @@ def _synthesize_channels(
             "name": metric,
             "role": "output",
             "kind": "led",
-            "pin": metric,
+            "pin": output_pin or metric,
             "mode": "digital",
             "value": 1 if is_on else 0,
             "unit": "bool",
@@ -108,18 +211,29 @@ def _synthesize_channels(
     return channels
 
 
-class _LocalMockNano5LedExecutor(ExperimentExecutor):
-    """In-process simulator executor for nano_5led contracts when mode='simulator'."""
+class _LocalMockNanoExecutor(ExperimentExecutor):
+    """In-process simulator executor for Nano contracts when mode='simulator'."""
 
-    def __init__(self, contract: ExperimentContract):
-        from raspberry_code.nano_driver import MockNanoDriver
-
+    def __init__(self, contract: ExperimentContract, output_pin: str = "D10"):
         self._contract = contract
-        self._driver = MockNanoDriver(connected=True)
+        if contract.contract_id == "nano_5led_v1" and len(contract.parameters) == 4:
+            self._driver = MockNanoDriver(
+                fault_boxes=LEGACY_4PIN_FAULT_BOXES,
+                connected=True,
+                input_pins=[3, 5, 6, 9],
+                output_pin=10,
+            )
+        else:
+            input_pin_nums = [parse_arduino_pin(p.name) for p in contract.parameters]
+            self._driver = MockNanoDriver(
+                connected=True,
+                input_pins=input_pin_nums,
+                output_pin=parse_arduino_pin(output_pin),
+            )
         self.last_pi_item: Optional[dict[str, Any]] = None
 
     def get_name(self) -> str:
-        return "LocalMockNano5LedExecutor"
+        return f"LocalMockNanoExecutor({self._contract.contract_id})"
 
     def execute(self, config: ExperimentConfig) -> ExecutionResult:
         raw_vals = []
@@ -146,6 +260,8 @@ class ManagedCampaign:
     contract_path: str
     contract: ExperimentContract
     algorithm: str
+    output_pin: Optional[str]
+    input_pins: list[str]
     planner: str
     mode: str
     pi_url: str
@@ -170,6 +286,8 @@ class ManagedCampaign:
             "contract_id": self.contract_id,
             "contract_path": self.contract_path,
             "algorithm": self.algorithm,
+            "output_pin": self.output_pin,
+            "input_pins": list(self.input_pins),
             "planner": self.planner,
             "mode": self.mode,
             "budget": self.budget,
@@ -213,11 +331,80 @@ class CampaignManager:
         self._latest_live_state: Optional[dict[str, Any]] = None
         self._manual_counter = 1
         self._manual_campaign_id = f"manual_{uuid.uuid4().hex[:8]}"
+        self._selected_output_pin: str = "D10"
 
     def _build_http_client(self, pi_url: str) -> Optional[httpx.Client]:
         if self.pi_http_client_factory is not None:
             return self.pi_http_client_factory(pi_url)
         return None
+
+    def get_selected_output_pin(self) -> str:
+        with self._lock:
+            return self._selected_output_pin
+
+    def configure_bench_output_pin(
+        self,
+        output_pin: str,
+        pi_url: Optional[str] = None,
+    ) -> dict[str, Any]:
+        pin_label = normalize_nano_pin(output_pin)
+        with self._lock:
+            if self._active_campaign_id is not None:
+                active = self._campaigns.get(self._active_campaign_id)
+                if active is not None and active.status in ("running", "stopping"):
+                    raise RuntimeError(
+                        f"Cannot change output pin while campaign '{self._active_campaign_id}' is active"
+                    )
+            self._selected_output_pin = pin_label
+
+        target_url = (pi_url or self.settings.pi_url).rstrip("/")
+        client = self._build_http_client(target_url)
+        executor = RaspiHttpExecutor(
+            base_url=target_url,
+            campaign_id="pin_config",
+            token=self.settings.pi_token,
+            timeout_s=min(self.settings.request_timeout_s, 5.0),
+            http_client=client,
+        )
+        try:
+            res = executor.configure_output_pin(pin_label)
+            return {
+                "ok": True,
+                "pi_synced": True,
+                "output_pin": res.get("output_pin", pin_label),
+                "input_pins": res.get("input_pins", [p for p in ALL_NANO_PINS if p != pin_label]),
+                "all_pins": list(ALL_NANO_PINS),
+                "bench_config": res.get("bench_config") or _fallback_bench_config(pin_label),
+                "error": None,
+            }
+        except httpx.HTTPStatusError as exc:
+            if exc.response.status_code == 400:
+                raise ValueError(exc.response.text) from exc
+            if exc.response.status_code == 409:
+                raise RuntimeError(exc.response.text) from exc
+            fallback = _fallback_bench_config(pin_label)
+            return {
+                "ok": True,
+                "pi_synced": False,
+                "output_pin": pin_label,
+                "input_pins": fallback["input_pins"],
+                "all_pins": list(ALL_NANO_PINS),
+                "bench_config": fallback,
+                "error": str(exc),
+            }
+        except Exception as exc:
+            fallback = _fallback_bench_config(pin_label)
+            return {
+                "ok": True,
+                "pi_synced": False,
+                "output_pin": pin_label,
+                "input_pins": fallback["input_pins"],
+                "all_pins": list(ALL_NANO_PINS),
+                "bench_config": fallback,
+                "error": str(exc),
+            }
+        finally:
+            executor.close()
 
     def query_pi_status(self, pi_url: Optional[str] = None) -> dict[str, Any]:
         target_url = (pi_url or self.settings.pi_url).rstrip("/")
@@ -253,6 +440,15 @@ class CampaignManager:
         if errors:
             raise ValueError(f"Invalid contract: {'; '.join(errors)}")
 
+        resolved_output_pin: Optional[str] = None
+        if contract.contract_id == "nano_18pin_v1":
+            with self._lock:
+                candidate_pin = req.output_pin or self._selected_output_pin or "D10"
+            resolved_output_pin = normalize_nano_pin(candidate_pin)
+            contract = build_18pin_contract(contract, resolved_output_pin)
+        elif contract.contract_id == "nano_5led_v1":
+            resolved_output_pin = "D10"
+
         target_pi_url = (req.pi_url or self.settings.pi_url).rstrip("/")
         campaign_id = f"{req.planner}_{contract.contract_id}_s{req.seed}_{uuid.uuid4().hex[:8]}"
         algorithm_name = (
@@ -268,6 +464,8 @@ class CampaignManager:
                     raise RuntimeError(
                         f"Campaign '{self._active_campaign_id}' is already running against the Pi"
                     )
+            if resolved_output_pin is not None and contract.contract_id == "nano_18pin_v1":
+                self._selected_output_pin = resolved_output_pin
 
             managed = ManagedCampaign(
                 campaign_id=campaign_id,
@@ -275,6 +473,8 @@ class CampaignManager:
                 contract_path=str(req.contract_path),
                 contract=contract,
                 algorithm=algorithm_name,
+                output_pin=resolved_output_pin,
+                input_pins=[p.name for p in contract.parameters],
                 planner=req.planner,
                 mode=req.mode,
                 pi_url=target_pi_url,
@@ -310,9 +510,14 @@ class CampaignManager:
                     settle_ms=req.settle_ms,
                     http_client=client,
                 )
+                if managed.contract_id == "nano_18pin_v1" and managed.output_pin:
+                    executor.configure_output_pin(managed.output_pin)
             elif is_binary_pin:
                 if managed.contract_id.startswith("nano_"):
-                    executor = _LocalMockNano5LedExecutor(managed.contract)
+                    executor = _LocalMockNanoExecutor(
+                        managed.contract,
+                        output_pin=managed.output_pin or "D10",
+                    )
                 else:
                     executor = RaspiPinSimulator(scenario=req.benchmark, seed=req.seed)
 
@@ -324,7 +529,13 @@ class CampaignManager:
                 channels = (
                     list(pi_item["channels"])
                     if pi_item and "channels" in pi_item
-                    else _synthesize_channels(managed.contract, cfg, exec_res, verdict.outcome)
+                    else _synthesize_channels(
+                        managed.contract,
+                        cfg,
+                        exec_res,
+                        verdict.outcome,
+                        output_pin=managed.output_pin,
+                    )
                 )
                 passed = (
                     pi_item.get("passed")
@@ -502,20 +713,32 @@ class CampaignManager:
         with self._lock:
             active_id = self._active_campaign_id
             live_state = pi_info.get("live_state") or self._latest_live_state
-            return {
-                "active_campaign_id": active_id,
-                "pi_reachable": pi_info.get("reachable", False),
-                "device_connected": pi_info.get("device_connected", False),
-                "bench_config": pi_info.get("bench_config"),
-                "live_state": live_state,
-                "error": pi_info.get("error"),
-            }
+            selected_out = self._selected_output_pin
+        bench_cfg = pi_info.get("bench_config") or _fallback_bench_config(selected_out)
+        return {
+            "active_campaign_id": active_id,
+            "pi_reachable": pi_info.get("reachable", False),
+            "device_connected": pi_info.get("device_connected", False),
+            "all_pins": bench_cfg.get("all_pins", list(ALL_NANO_PINS)),
+            "output_pin": bench_cfg.get("output_pin", selected_out),
+            "input_pins": bench_cfg.get("input_pins", [p for p in ALL_NANO_PINS if p != selected_out]),
+            "bench_config": bench_cfg,
+            "live_state": live_state,
+            "error": pi_info.get("error"),
+        }
 
     def run_manual_test(self, req: ManualTestRequest) -> dict[str, Any]:
         contract_file = self.settings.resolve_contract_path(req.contract_path)
         if not contract_file.exists():
             raise FileNotFoundError(f"Contract not found: {req.contract_path}")
         contract = load_contract(contract_file)
+        if contract.contract_id == "nano_18pin_v1":
+            with self._lock:
+                candidate = req.output_pin or self._selected_output_pin or "D10"
+            out_pin = normalize_nano_pin(candidate)
+            contract = build_18pin_contract(contract, out_pin)
+        else:
+            out_pin = None
 
         with self._lock:
             exp_id = self._manual_counter
@@ -544,6 +767,8 @@ class CampaignManager:
         )
         executor.set_phase("manual")
         try:
+            if out_pin is not None:
+                executor.configure_output_pin(out_pin)
             exec_res = executor.execute(config)
             verdict = evaluate(exec_res, contract, config=config)
             pi_item = executor.last_pi_item or {}

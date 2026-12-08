@@ -8,6 +8,7 @@ SERIAL_PORT="/dev/ttyUSB0"
 CONFIG_PATH="$REPO_ROOT/raspberry_code/bench_config.json"
 PI_PORT="8001"
 BACKEND_PORT="8000"
+OUTPUT_PIN=""
 MOCK_MODE=0
 PI_ONLY=0
 REINSTALL=0
@@ -23,6 +24,7 @@ FastAPI algorithm backend (:8000) in one command.
 Options:
   --serial-port <path>   Arduino Nano serial port (default: /dev/ttyUSB0)
   --config <path>        Path to bench_config.json
+  --output-pin <pin>     Initial testing/output pin from D2..D13, A2..A7 (default: D10)
   --pi-port <port>       Raspberry Pi bridge port (default: 8001)
   --backend-port <port>  FastAPI backend port (default: 8000)
   --mock                 Run Pi bridge with --mock (no physical Nano needed)
@@ -40,6 +42,10 @@ while [[ $# -gt 0 ]]; do
             ;;
         --config)
             CONFIG_PATH="${2:?Missing value for --config}"
+            shift 2
+            ;;
+        --output-pin)
+            OUTPUT_PIN="${2:?Missing value for --output-pin}"
             shift 2
             ;;
         --pi-port)
@@ -160,6 +166,9 @@ PI_ARGS=(
     --port "$PI_PORT"
     --config "$CONFIG_PATH"
 )
+if [[ -n "$OUTPUT_PIN" ]]; then
+    PI_ARGS+=(--output-pin "$OUTPUT_PIN")
+fi
 if [[ "$MOCK_MODE" -eq 1 ]]; then
     PI_ARGS+=(--mock)
 else

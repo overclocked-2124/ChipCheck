@@ -16,7 +16,7 @@ class BackendSettings:
 
     pi_url: str = "http://127.0.0.1:8001"
     pi_token: Optional[str] = None
-    default_contract: str = "contracts/nano_5led.yaml"
+    default_contract: str = "contracts/nano_18pin.yaml"
     cors_origins: tuple[str, ...] = ("*",)
     output_dir: str = "output"
     poll_interval_s: float = 0.05
@@ -31,7 +31,7 @@ class BackendSettings:
         return cls(
             pi_url=os.environ.get("CHIPCHECK_PI_URL", "http://127.0.0.1:8001"),
             pi_token=os.environ.get("CHIPCHECK_PI_TOKEN") or None,
-            default_contract=os.environ.get("CHIPCHECK_DEFAULT_CONTRACT", "contracts/nano_5led.yaml"),
+            default_contract=os.environ.get("CHIPCHECK_DEFAULT_CONTRACT", "contracts/nano_18pin.yaml"),
             cors_origins=origins,
             output_dir=os.environ.get("CHIPCHECK_OUTPUT_DIR", "output"),
             poll_interval_s=float(os.environ.get("CHIPCHECK_POLL_INTERVAL_S", "0.05")),

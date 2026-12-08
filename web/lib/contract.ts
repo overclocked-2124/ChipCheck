@@ -1,20 +1,60 @@
-// The website's view of the laptop FastAPI backend (backend/app.py) and contracts/nano_5led.yaml.
-// Four PWM inputs on the Nano drive LEDs; a fifth LED on D10 is the output under test.
-// The website polls the backend; lib/source.ts turns the replies into the events below.
+// The website's view of the laptop FastAPI backend (backend/app.py) and contracts/nano_18pin.yaml.
+// Canonical 18-pin Arduino Nano pool: D2..D13 and A2..A7 (D0/D1 UART and A0/A1 are excluded).
+// One pin is selected in the UI as the testing/output pin (default D10); the remaining 17 act as inputs.
 
 export const V_MAX = 3.3;
 
-// LED colours are this drawing's choice; the backend only knows led1..led4.
-export const CHANNELS = [
-  { key: "led1", name: "Blue", label: "LED 1", pin: "D3", color: "var(--color-chart-6)", tone: "text-chart-6" },
-  { key: "led2", name: "Green", label: "LED 2", pin: "D5", color: "var(--color-chart-7)", tone: "text-chart-7" },
-  { key: "led3", name: "Yellow", label: "LED 3", pin: "D6", color: "var(--color-chart-8)", tone: "text-chart-8" },
-  { key: "led4", name: "Purple", label: "LED 4", pin: "D9", color: "var(--color-chart-5)", tone: "text-chart-5" },
+export const ALL_PINS = [
+  "D2", "D3", "D4", "D5", "D6", "D7", "D8", "D9", "D10", "D11", "D12", "D13",
+  "A2", "A3", "A4", "A5", "A6", "A7",
 ] as const;
-export const OUTPUT = { key: "output_working", name: "Output", label: "Output LED", pin: "D10" } as const;
 
-export type ChannelKey = (typeof CHANNELS)[number]["key"];
-export type Voltages = Record<ChannelKey, number>;
+export type NanoPin = (typeof ALL_PINS)[number];
+export const DEFAULT_OUTPUT_PIN: NanoPin = "D10";
+
+export function isNanoPin(value: unknown): value is NanoPin {
+  return typeof value === "string" && (ALL_PINS as readonly string[]).includes(value);
+}
+
+export interface ChannelDef {
+  key: NanoPin;
+  name: NanoPin;
+  label: string;
+  pin: NanoPin;
+  color: string;
+  tone: string;
+}
+
+const CHART_COUNT = 9;
+
+export function channelsForOutput(outputPin: NanoPin = DEFAULT_OUTPUT_PIN): ChannelDef[] {
+  return ALL_PINS.filter((pin) => pin !== outputPin).map((pin, idx) => {
+    const slot = (idx % CHART_COUNT) + 1;
+    return {
+      key: pin,
+      name: pin,
+      label: pin,
+      pin,
+      color: `var(--color-chart-${slot})`,
+      tone: `text-chart-${slot}`,
+    };
+  });
+}
+
+export function outputForPin(outputPin: NanoPin = DEFAULT_OUTPUT_PIN) {
+  return {
+    key: "output_working",
+    name: "Output",
+    label: "Testing pin",
+    pin: outputPin,
+  } as const;
+}
+
+export const CHANNELS = channelsForOutput(DEFAULT_OUTPUT_PIN);
+export const OUTPUT = outputForPin(DEFAULT_OUTPUT_PIN);
+
+export type ChannelKey = string;
+export type Voltages = Record<string, number>;
 export type Planner = "tpe" | "random";
 export type Mode = "simulator" | "pi";
 export type Phase = "exploration" | "discovery" | "confirmation" | "boundary";
@@ -27,34 +67,49 @@ export interface Trial {
   phase: Phase;
   requested: Voltages;
   applied: Voltages | null; // null until the bench reports back
-  output_working: boolean | null; // the D10 LED lit (pass) or dark (fail)
+  output_working: boolean | null; // testing/output pin lit (pass) or dark (fail)
   outcome: Outcome | null; // null while running
   timestamp: string;
 }
 
 export interface Range { low: number; high: number }
-export type Region = Record<ChannelKey, Range>;
+export type Region = Record<string, Range>;
 
-export interface StartRequest { planner: Planner; budget: number; seed: number; mode: Mode }
+export interface StartRequest {
+  planner: Planner;
+  budget: number;
+  seed: number;
+  mode: Mode;
+  outputPin: NanoPin;
+}
 export interface Campaign extends StartRequest {
   id: string;
   status: CampaignStatus;
   replays: number; // confirmation_replays
+  inputPins: NanoPin[];
   randomTests?: number; // leading search tests that were random draws, not steered
   regions: Region[]; // backend localized_regions, filled in as edges are measured
   error?: string;
 }
 export interface Devices { backend: Link; pi: Link; nano: Link }
-export type Pins = Partial<Record<ChannelKey | "output_working", string>>;
+export type Pins = Record<string, string>;
 
 export type ServerEvent =
-  | { type: "snapshot"; campaign: Campaign | null; trials: Trial[]; devices: Devices }
+  | { type: "snapshot"; campaign: Campaign | null; trials: Trial[]; devices: Devices; outputPin?: NanoPin }
   | { type: "campaign"; campaign: Campaign }
   | { type: "trial"; trial: Trial } // sent when a test starts (Pi only), then again with the result
-  | { type: "devices"; devices: Devices; pins?: Pins }
+  | { type: "devices"; devices: Devices; pins?: Pins; outputPin?: NanoPin }
+  | { type: "output_pin"; outputPin: NanoPin }
   | { type: "link"; backend: Link }; // raised by the website itself
 
-export interface State { loaded: boolean; campaign: Campaign | null; trials: Trial[]; devices: Devices; pins: Pins }
+export interface State {
+  loaded: boolean;
+  campaign: Campaign | null;
+  trials: Trial[];
+  devices: Devices;
+  pins: Pins;
+  outputPin: NanoPin;
+}
 
 export const initialState: State = {
   loaded: false,
@@ -62,6 +117,7 @@ export const initialState: State = {
   trials: [],
   devices: { backend: "unknown", pi: "unknown", nano: "unknown" },
   pins: {},
+  outputPin: DEFAULT_OUTPUT_PIN,
 };
 
 export const ACTIVE: CampaignStatus[] = ["running", "stopping"];
@@ -69,10 +125,23 @@ export const ACTIVE: CampaignStatus[] = ["running", "stopping"];
 export function reduce(state: State, event: ServerEvent): State {
   switch (event.type) {
     case "snapshot":
-      return { ...state, loaded: true, campaign: event.campaign, trials: event.trials, devices: event.devices };
+      return {
+        ...state,
+        loaded: true,
+        campaign: event.campaign,
+        trials: event.trials,
+        devices: event.devices,
+        outputPin: event.campaign?.outputPin ?? event.outputPin ?? state.outputPin,
+      };
     case "campaign": {
       const isNew = event.campaign.id !== state.campaign?.id;
-      return { ...state, loaded: true, campaign: event.campaign, trials: isNew ? [] : state.trials };
+      return {
+        ...state,
+        loaded: true,
+        campaign: event.campaign,
+        outputPin: event.campaign.outputPin,
+        trials: isNew ? [] : state.trials,
+      };
     }
     case "trial": {
       const i = state.trials.findIndex((t) => t.id === event.trial.id);
@@ -83,7 +152,18 @@ export function reduce(state: State, event: ServerEvent): State {
       return { ...state, trials };
     }
     case "devices":
-      return { ...state, loaded: true, devices: { ...event.devices, backend: "connected" }, pins: event.pins ?? state.pins };
+      return {
+        ...state,
+        loaded: true,
+        devices: { ...event.devices, backend: "connected" },
+        pins: event.pins ?? state.pins,
+        outputPin:
+          state.campaign && ACTIVE.includes(state.campaign.status)
+            ? state.outputPin
+            : (event.outputPin ?? state.outputPin),
+      };
+    case "output_pin":
+      return { ...state, outputPin: event.outputPin };
     case "link":
       return {
         ...state,
@@ -95,8 +175,8 @@ export function reduce(state: State, event: ServerEvent): State {
 }
 
 export const toDuty = (volts: number) => Math.round((volts / V_MAX) * 255);
-// The contract scales levels to 3.3 V, but a classic Nano drives its pins at 5 V.
-export const NANO_PIN_VOLTS = 5;
+// The contract scales levels to 3.3 V; Nano 33 IoT/BLE drives 3.3 V GPIO and classic Nano drives 5 V.
+export const NANO_PIN_VOLTS = 3.3;
 export const pinVolts = (duty: number) => (duty / 255) * NANO_PIN_VOLTS;
 
 export function counts(trials: Trial[]) {

@@ -1,8 +1,7 @@
-"""Tests for the 5-LED Nano contract, Pi bridge, serial driver, and FastAPI backend."""
+"""Tests for the 18-pin Nano contract, Pi bridge, serial driver, and FastAPI backend."""
 
 from __future__ import annotations
 
-import os
 import time
 import unittest
 from pathlib import Path
@@ -26,6 +25,9 @@ from chipcheck.models import (
     SafetyLimit,
 )
 from raspberry_code.nano_driver import (
+    ALL_NANO_PINS,
+    DEFAULT_OPTION_A_HIGH,
+    DEFAULT_OPTION_A_LOW,
     MockNanoDriver,
     NanoProtocolError,
     NanoSerialDriver,
@@ -35,19 +37,21 @@ from raspberry_code.nano_driver import (
 from raspberry_code.pi_server import create_app as create_pi_app
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
+CONTRACT_18PIN = REPO_ROOT / "contracts" / "nano_18pin.yaml"
 CONTRACT_5LED = REPO_ROOT / "contracts" / "nano_5led.yaml"
 BENCH_CONFIG_PATH = REPO_ROOT / "raspberry_code" / "bench_config.json"
 
 
 class FakeSerialPort:
-    """In-memory fake pyserial device simulating Nano5LedFaultController.ino."""
+    """In-memory fake pyserial device simulating Nano18PinFaultController.ino."""
 
     def __init__(self, custom_replies: dict[str, list[bytes]] | None = None):
         self.is_open = True
         self.written: list[str] = []
         self._rx_lines: list[bytes] = []
         self._custom_replies = custom_replies or {}
-        self.configured_pins: list[int] | None = None
+        self.configured_input_pins: list[int] | None = None
+        self.configured_output_pin: int | None = None
 
     def reset_input_buffer(self) -> None:
         self._rx_lines.clear()
@@ -59,23 +63,24 @@ class FakeSerialPort:
             self._rx_lines.extend(self._custom_replies[line])
             return len(data)
         if line == "H":
-            self._rx_lines.append(b"READY,NANO_5LED_V1\n")
+            self._rx_lines.append(b"READY,NANO_18PIN_V1\n")
         elif line.startswith("CFG,"):
             parts = line.split(",")[1:]
-            self.configured_pins = [int(p) for p in parts]
+            count = int(parts[0])
+            self.configured_input_pins = [int(p) for p in parts[1 : 1 + count]]
+            self.configured_output_pin = int(parts[1 + count])
             self._rx_lines.append(f"CFG_OK,{','.join(parts)}\n".encode("ascii"))
         elif line.startswith("T,"):
             parts = line.split(",")
             exp_id = int(parts[1])
-            pwms = [int(x) for x in parts[2:6]]
-            failed = all(
-                lo <= v <= hi
-                for v, (lo, hi) in zip(pwms, [(62, 193), (78, 216), (39, 193), (54, 185)])
-            )
+            count = int(parts[2])
+            pwms = [int(x) for x in parts[3 : 3 + count]]
+            failed = all(DEFAULT_OPTION_A_LOW <= v <= DEFAULT_OPTION_A_HIGH for v in pwms)
             out_bit = "0" if failed else "1"
             verdict = "F" if failed else "P"
+            in_bits = ",".join(["1"] * count)
             self._rx_lines.append(
-                f"R,{exp_id},{verdict},1,1,1,1,{out_bit},{out_bit}\n".encode("ascii")
+                f"R,{exp_id},{verdict},{in_bits},{out_bit},{out_bit}\n".encode("ascii")
             )
         elif line == "SAFE":
             self._rx_lines.append(b"SAFE_OK\n")
@@ -94,60 +99,92 @@ class FakeSerialPort:
 
 
 class TestNanoContractAndConfig(unittest.TestCase):
-    def test_nano_5led_contract_valid(self):
-        contract = load_contract(CONTRACT_5LED)
+    def test_nano_18pin_and_legacy_contracts_valid(self):
+        contract = load_contract(CONTRACT_18PIN)
         errors = validate_contract(contract)
         self.assertEqual(errors, [])
-        self.assertEqual(contract.contract_id, "nano_5led_v1")
-        self.assertEqual([p.name for p in contract.parameters], ["led1", "led2", "led3", "led4"])
+        self.assertEqual(contract.contract_id, "nano_18pin_v1")
+        param_names = [p.name for p in contract.parameters]
+        self.assertEqual(len(param_names), 17)
+        self.assertEqual(param_names, [p for p in ALL_NANO_PINS if p != "D10"])
+        self.assertNotIn("D10", param_names)
+        self.assertNotIn("A0", param_names)
+        self.assertNotIn("A1", param_names)
         self.assertEqual(contract.required_measurements, ["output_working"])
 
-    def test_parse_arduino_pin_and_bench_config_overrides(self):
-        self.assertEqual(parse_arduino_pin("D3"), 3)
+        legacy = load_contract(CONTRACT_5LED)
+        self.assertEqual(validate_contract(legacy), [])
+
+    def test_parse_arduino_pin_and_bench_config(self):
+        for idx in range(2, 14):
+            self.assertEqual(parse_arduino_pin(f"D{idx}"), idx)
         self.assertEqual(parse_arduino_pin("d11"), 11)
-        self.assertEqual(parse_arduino_pin("A0"), 14)
+        for idx in range(2, 8):
+            self.assertEqual(parse_arduino_pin(f"A{idx}"), 14 + idx)
         self.assertEqual(parse_arduino_pin(10), 10)
-        with self.assertRaises(ValueError):
-            parse_arduino_pin(0)
-        with self.assertRaises(ValueError):
-            parse_arduino_pin("D1")
 
-        cfg = load_bench_config(
-            BENCH_CONFIG_PATH,
-            pin_overrides={"led1": "D11", "out_led": "A0"},
-        )
-        self.assertEqual(cfg.inputs["led1"].pin, "D11")
-        self.assertEqual(cfg.inputs["led1"].pin_number, 11)
-        self.assertEqual(cfg.outputs["out_led"].pin, "A0")
-        self.assertEqual(cfg.outputs["out_led"].pin_number, 14)
+        for disallowed in (0, 1, "D0", "D1", "A0", "A1", 14, 15):
+            with self.assertRaises(ValueError):
+                parse_arduino_pin(disallowed)
 
-        with self.assertRaises(ValueError):
-            load_bench_config(BENCH_CONFIG_PATH, pin_overrides={"led1": "D5"})
+        cfg = load_bench_config(BENCH_CONFIG_PATH)
+        self.assertEqual(len(cfg.all_pins), 18)
+        self.assertEqual(cfg.all_pins, ALL_NANO_PINS)
+        self.assertNotIn("A0", cfg.all_pins)
+        self.assertNotIn("A1", cfg.all_pins)
+        self.assertEqual(cfg.output_pin, "D10")
+        self.assertEqual(len(cfg.inputs), 17)
+        self.assertNotIn("D10", cfg.inputs)
+
+        cfg_a3 = load_bench_config(BENCH_CONFIG_PATH, output_pin_override="A3")
+        self.assertEqual(cfg_a3.output_pin, "A3")
+        self.assertEqual(cfg_a3.output_pin_number, 17)
+        self.assertEqual(len(cfg_a3.inputs), 17)
+        self.assertNotIn("A3", cfg_a3.inputs)
+
+        cfg_d13 = cfg.with_output_pin("D13")
+        self.assertEqual(cfg_d13.output_pin, "D13")
+        self.assertEqual(len(cfg_d13.inputs), 17)
+        self.assertNotIn("D13", cfg_d13.inputs)
+
+        for disallowed_out in ("A0", "A1"):
+            with self.assertRaises(ValueError):
+                load_bench_config(BENCH_CONFIG_PATH, output_pin_override=disallowed_out)
+            with self.assertRaises(ValueError):
+                cfg.with_output_pin(disallowed_out)
 
 
 class TestNanoSerialDriver(unittest.TestCase):
     def test_handshake_configure_execute_and_safe(self):
         fake = FakeSerialPort()
+        default_inputs = [parse_arduino_pin(p) for p in ALL_NANO_PINS if p != "D10"]
         driver = NanoSerialDriver(
             port="/dev/ttyUSB0",
             boot_delay_s=0.0,
-            input_pins=[11, 5, 6, 9],
-            output_pin=14,
+            input_pins=default_inputs,
+            output_pin=10,
             serial_device=fake,
         )
         driver.connect()
         self.assertTrue(driver.is_connected())
-        self.assertEqual(fake.configured_pins, [11, 5, 6, 9, 14])
+        self.assertEqual(fake.configured_input_pins, default_inputs)
+        self.assertEqual(fake.configured_output_pin, 10)
+
+        # Dynamically switch testing/output pin from D10 (10) to D13 (13)
+        d13_inputs = [parse_arduino_pin(p) for p in ALL_NANO_PINS if p != "D13"]
+        driver.configure_pins(d13_inputs, 13)
+        self.assertEqual(fake.configured_input_pins, d13_inputs)
+        self.assertEqual(fake.configured_output_pin, 13)
 
         # Failing point inside Option A box
-        fail_reply = driver.execute_test(1, [100, 100, 100, 100], 250)
+        fail_reply = driver.execute_test(1, [100] * 17, 250)
         self.assertFalse(fail_reply.passed)
         self.assertFalse(fail_reply.output_active)
         self.assertFalse(fail_reply.output_working)
-        self.assertEqual(fail_reply.input_working, [True, True, True, True])
+        self.assertEqual(fail_reply.input_working, [True] * 17)
 
         # Passing point outside box
-        pass_reply = driver.execute_test(2, [10, 10, 10, 10], 250)
+        pass_reply = driver.execute_test(2, [10] + [100] * 16, 250)
         self.assertTrue(pass_reply.passed)
         self.assertTrue(pass_reply.output_active)
         self.assertTrue(pass_reply.output_working)
@@ -157,21 +194,23 @@ class TestNanoSerialDriver(unittest.TestCase):
         self.assertFalse(driver.is_connected())
 
     def test_protocol_errors_raise_nano_protocol_error(self):
+        vals = ",".join(["1"] * 17)
+        in_bits = ",".join(["1"] * 17)
         fake = FakeSerialPort(
             custom_replies={
-                "T,10,1,2,3,4,100": [b"R,999,P,1,1,1,1,1,1\n"],
-                "T,11,1,2,3,4,100": [b"ERR,VALUE\n"],
-                "T,12,1,2,3,4,100": [b"GARBAGE\n"],
+                f"T,10,17,{vals},100": [f"R,999,P,{in_bits},1,1\n".encode("ascii")],
+                f"T,11,17,{vals},100": [b"ERR,VALUE\n"],
+                f"T,12,17,{vals},100": [b"GARBAGE\n"],
             }
         )
         driver = NanoSerialDriver(boot_delay_s=0.0, serial_device=fake)
         driver.connect()
         with self.assertRaises(NanoProtocolError):
-            driver.execute_test(10, [1, 2, 3, 4], 100)
+            driver.execute_test(10, [1] * 17, 100)
         with self.assertRaises(NanoProtocolError):
-            driver.execute_test(11, [1, 2, 3, 4], 100)
+            driver.execute_test(11, [1] * 17, 100)
         with self.assertRaises(NanoProtocolError):
-            driver.execute_test(12, [1, 2, 3, 4], 100)
+            driver.execute_test(12, [1] * 17, 100)
 
 
 class TestRaspberryPiBridgeAPI(unittest.TestCase):
@@ -190,11 +229,8 @@ class TestRaspberryPiBridgeAPI(unittest.TestCase):
             time.sleep(0.01)
         self.fail(f"Timed out waiting for test {exp_id}")
 
-    def test_custom_pins_post_and_get_results(self):
-        cfg = load_bench_config(
-            BENCH_CONFIG_PATH,
-            pin_overrides={"led1": "D11", "out_led": "A0"},
-        )
+    def test_reconfigure_output_pin_post_and_get_results(self):
+        cfg = load_bench_config(BENCH_CONFIG_PATH)
         driver = MockNanoDriver(
             step_delay_s=0.0,
             connected=True,
@@ -204,7 +240,23 @@ class TestRaspberryPiBridgeAPI(unittest.TestCase):
         app = create_pi_app(cfg, driver)
 
         with TestClient(app) as client:
+            for disallowed in ("A0", "A1"):
+                bad_cfg = client.post("/api/config", json={"output_pin": disallowed})
+                self.assertEqual(bad_cfg.status_code, 400)
+
+            reconf = client.post("/api/config", json={"output_pin": "A3"})
+            self.assertEqual(reconf.status_code, 200)
+            rc_body = reconf.json()
+            self.assertTrue(rc_body["ok"])
+            self.assertEqual(rc_body["output_pin"], "A3")
+            self.assertEqual(len(rc_body["input_pins"]), 17)
+            self.assertNotIn("A3", rc_body["input_pins"])
+            self.assertNotIn("A0", rc_body["input_pins"])
+            self.assertNotIn("A1", rc_body["input_pins"])
+
+            input_pins = rc_body["input_pins"]
             step = 3.3 / 255.0
+
             # Submit a failing test inside Option A box
             resp = client.post(
                 "/api/tests",
@@ -212,27 +264,23 @@ class TestRaspberryPiBridgeAPI(unittest.TestCase):
                     "campaign_id": "c1",
                     "experiment_id": 1,
                     "phase": "discovery",
-                    "inputs": {
-                        "led1": 100 * step,
-                        "led2": 100 * step,
-                        "led3": 100 * step,
-                        "led4": 100 * step,
-                    },
+                    "inputs": {pin: 100 * step for pin in input_pins},
                 },
             )
             self.assertEqual(resp.status_code, 202)
             body = resp.json()
             self.assertTrue(body["accepted"])
-            self.assertEqual(body["applied_inputs"][0]["pin"], "D11")
+            self.assertEqual(len(body["applied_inputs"]), 17)
+            self.assertEqual(body["applied_inputs"][0]["pin"], "D2")
 
             payload = self._poll_result(client, "c1", 1)
             item = payload["items"][0]
             self.assertEqual(item["verdict"], "FAIL")
             self.assertFalse(item["passed"])
             self.assertEqual(item["metrics"]["output_working"], 0)
-            self.assertEqual(len(item["channels"]), 5)
-            out_ch = item["channels"][4]
-            self.assertEqual(out_ch["pin"], "A0")
+            self.assertEqual(len(item["channels"]), 18)
+            out_ch = item["channels"][17]
+            self.assertEqual(out_ch["pin"], "A3")
             self.assertFalse(out_ch["active"])
             self.assertFalse(out_ch["working"])
 
@@ -242,7 +290,7 @@ class TestRaspberryPiBridgeAPI(unittest.TestCase):
                 json={
                     "campaign_id": "c1",
                     "experiment_id": 2,
-                    "inputs": {"led1": 0.0, "led2": 0.0, "led3": 0.0, "led4": 0.0},
+                    "inputs": {pin: 0.0 for pin in input_pins},
                 },
             )
             self.assertEqual(resp2.status_code, 202)
@@ -254,8 +302,9 @@ class TestRaspberryPiBridgeAPI(unittest.TestCase):
             inc_data = inc.json()
             self.assertEqual(inc_data["count"], 1)
             self.assertEqual(inc_data["items"][0]["experiment_id"], 2)
-            self.assertTrue(inc_data["live_state"]["channels"][4]["active"])
-            self.assertTrue(inc_data["live_state"]["channels"][4]["working"])
+            self.assertEqual(inc_data["live_state"]["channels"][17]["pin"], "A3")
+            self.assertTrue(inc_data["live_state"]["channels"][17]["active"])
+            self.assertTrue(inc_data["live_state"]["channels"][17]["working"])
 
             # Duplicate ID rejected (409) and out-of-range rejected (400)
             dup = client.post(
@@ -263,17 +312,19 @@ class TestRaspberryPiBridgeAPI(unittest.TestCase):
                 json={
                     "campaign_id": "c1",
                     "experiment_id": 2,
-                    "inputs": {"led1": 0.0, "led2": 0.0, "led3": 0.0, "led4": 0.0},
+                    "inputs": {pin: 0.0 for pin in input_pins},
                 },
             )
             self.assertEqual(dup.status_code, 409)
 
+            bad_inputs = {pin: 0.0 for pin in input_pins}
+            bad_inputs[input_pins[0]] = 5.0
             bad = client.post(
                 "/api/tests",
                 json={
                     "campaign_id": "c1",
                     "experiment_id": 3,
-                    "inputs": {"led1": 5.0, "led2": 0.0, "led3": 0.0, "led4": 0.0},
+                    "inputs": bad_inputs,
                 },
             )
             self.assertEqual(bad.status_code, 400)
@@ -301,25 +352,39 @@ class TestEndToEndBackendToPiToMockNano(unittest.TestCase):
         backend_app = create_backend_app(settings=settings, pi_http_client_factory=client_factory)
         return backend_app, pi_app, driver
 
-    def test_e2e_tpe_campaign_localizes_4d_nano_fault_box(self):
+    def test_e2e_tpe_campaign_localizes_17d_nano_fault_box(self):
         backend_app, _, driver = self._make_wired_apps(step_delay_s=0.0)
         with TestClient(backend_app) as client:
             health = client.get("/api/health")
             self.assertEqual(health.status_code, 200)
-            self.assertTrue(health.json()["pi_reachable"])
-            self.assertTrue(health.json()["device_connected"])
+            hjson = health.json()
+            self.assertTrue(hjson["pi_reachable"])
+            self.assertTrue(hjson["device_connected"])
+            self.assertEqual(len(hjson["all_pins"]), 18)
+            self.assertNotIn("A0", hjson["all_pins"])
+            self.assertNotIn("A1", hjson["all_pins"])
+            self.assertEqual(hjson["output_pin"], "D10")
+            self.assertEqual(len(hjson["input_pins"]), 17)
 
             contracts = client.get("/api/contracts")
             self.assertEqual(contracts.status_code, 200)
             ids = [c["contract_id"] for c in contracts.json()["items"]]
-            self.assertIn("nano_5led_v1", ids)
+            self.assertIn("nano_18pin_v1", ids)
+
+            bad_cfg = client.post("/api/bench/config", json={"output_pin": "A0"})
+            self.assertEqual(bad_cfg.status_code, 400)
+
+            reconf = client.post("/api/bench/config", json={"output_pin": "D13"})
+            self.assertEqual(reconf.status_code, 200)
+            self.assertEqual(reconf.json()["output_pin"], "D13")
 
             start = client.post(
                 "/api/campaigns",
                 json={
-                    "contract_path": "contracts/nano_5led.yaml",
+                    "contract_path": "contracts/nano_18pin.yaml",
+                    "output_pin": "D13",
                     "planner": "tpe",
-                    "budget": 60,
+                    "budget": 100,
                     "seed": 42,
                     "single_region": True,
                     "localize_pin_ranges": True,
@@ -329,9 +394,12 @@ class TestEndToEndBackendToPiToMockNano(unittest.TestCase):
             )
             self.assertEqual(start.status_code, 202)
             self.assertEqual(start.json()["algorithm"], "sutej2_tpe")
+            self.assertEqual(start.json()["output_pin"], "D13")
+            self.assertEqual(len(start.json()["input_pins"]), 17)
+            self.assertNotIn("D13", start.json()["input_pins"])
             campaign_id = start.json()["campaign_id"]
 
-            deadline = time.monotonic() + 15.0
+            deadline = time.monotonic() + 20.0
             summary = None
             while time.monotonic() < deadline:
                 resp = client.get(f"/api/campaigns/{campaign_id}")
@@ -344,16 +412,21 @@ class TestEndToEndBackendToPiToMockNano(unittest.TestCase):
             self.assertIsNotNone(summary)
             self.assertEqual(summary["status"], "completed", msg=summary.get("error"))
             self.assertEqual(summary["algorithm"], "sutej2_tpe")
-            self.assertEqual(summary["experiments_to_first_failure"], 5)
-            self.assertEqual(summary["discovery_tests"], 5)
+            self.assertEqual(summary["output_pin"], "D13")
+            self.assertEqual(summary["experiments_to_first_failure"], 53)
+            self.assertEqual(summary["discovery_tests"], 53)
             self.assertEqual(len(summary["discovery_failures"]), 1)
             self.assertEqual(len(summary["localized_regions"]), 1)
 
             region = summary["localized_regions"][0]
-            self.assertEqual(region["led1"]["pwm_codes"], [62, 193])
-            self.assertEqual(region["led2"]["pwm_codes"], [78, 216])
-            self.assertEqual(region["led3"]["pwm_codes"], [39, 193])
-            self.assertEqual(region["led4"]["pwm_codes"], [54, 185])
+            self.assertNotIn("D13", region)
+            expected_inputs = [p for p in ALL_NANO_PINS if p != "D13"]
+            self.assertEqual(set(region.keys()), set(expected_inputs))
+            for pin in expected_inputs:
+                self.assertEqual(
+                    region[pin]["pwm_codes"],
+                    [DEFAULT_OPTION_A_LOW, DEFAULT_OPTION_A_HIGH],
+                )
 
             results_resp = client.get(f"/api/campaigns/{campaign_id}/results")
             self.assertEqual(results_resp.status_code, 200)
@@ -362,10 +435,12 @@ class TestEndToEndBackendToPiToMockNano(unittest.TestCase):
             stream_ids = [item["experiment_id"] for item in res_body["items"]]
             self.assertEqual(stream_ids, list(range(1, summary["experiments_executed"] + 1)))
             for item in res_body["items"]:
-                self.assertEqual(len(item["channels"]), 5)
+                self.assertEqual(len(item["channels"]), 18)
+                self.assertEqual(item["channels"][-1]["pin"], "D13")
             self.assertIsNotNone(res_body["live_state"])
-            self.assertEqual(len(res_body["live_state"]["channels"]), 5)
-            self.assertGreater(len(driver.history), 10)
+            self.assertEqual(len(res_body["live_state"]["channels"]), 18)
+            self.assertEqual(res_body["live_state"]["channels"][-1]["pin"], "D13")
+            self.assertGreater(len(driver.history), 50)
 
             live = client.get("/api/live")
             self.assertEqual(live.status_code, 200)
@@ -377,9 +452,9 @@ class TestEndToEndBackendToPiToMockNano(unittest.TestCase):
             start = client.post(
                 "/api/campaigns",
                 json={
-                    "contract_path": "contracts/nano_5led.yaml",
+                    "contract_path": "contracts/nano_18pin.yaml",
                     "planner": "tpe",
-                    "budget": 60,
+                    "budget": 100,
                     "seed": 42,
                     "localize_pin_ranges": True,
                     "confirmation_replays": 2,
@@ -390,7 +465,7 @@ class TestEndToEndBackendToPiToMockNano(unittest.TestCase):
             self.assertEqual(start.status_code, 202)
             campaign_id = start.json()["campaign_id"]
 
-            deadline = time.monotonic() + 15.0
+            deadline = time.monotonic() + 20.0
             summary = None
             while time.monotonic() < deadline:
                 summary = client.get(f"/api/campaigns/{campaign_id}").json()
@@ -400,7 +475,7 @@ class TestEndToEndBackendToPiToMockNano(unittest.TestCase):
 
             self.assertIsNotNone(summary)
             self.assertEqual(summary["status"], "completed", msg=summary.get("error"))
-            self.assertEqual(summary["discovery_tests"], 5)
+            self.assertEqual(summary["discovery_tests"], 53)
             self.assertEqual(summary["confirmed_failures"], 2)
             self.assertEqual(summary["reproduction_rate"], 1.0)
             self.assertEqual(len(summary["localized_regions"]), 1)
@@ -408,10 +483,13 @@ class TestEndToEndBackendToPiToMockNano(unittest.TestCase):
     def test_manual_test_and_campaign_stop(self):
         backend_app, _, _ = self._make_wired_apps(step_delay_s=0.02)
         with TestClient(backend_app) as client:
+            manual_inputs = {pin: 0.0 for pin in ALL_NANO_PINS if pin != "D10"}
             manual = client.post(
                 "/api/manual-test",
                 json={
-                    "inputs": {"led1": 0.0, "led2": 0.0, "led3": 0.0, "led4": 0.0},
+                    "contract_path": "contracts/nano_18pin.yaml",
+                    "output_pin": "D10",
+                    "inputs": manual_inputs,
                     "settle_ms": 0,
                 },
             )
@@ -419,12 +497,13 @@ class TestEndToEndBackendToPiToMockNano(unittest.TestCase):
             mdata = manual.json()
             self.assertEqual(mdata["outcome"], "PASS")
             self.assertTrue(mdata["passed"])
-            self.assertEqual(len(mdata["channels"]), 5)
+            self.assertEqual(len(mdata["channels"]), 18)
+            self.assertEqual(mdata["channels"][-1]["pin"], "D10")
 
             start = client.post(
                 "/api/campaigns",
                 json={
-                    "contract_path": "contracts/nano_5led.yaml",
+                    "contract_path": "contracts/nano_18pin.yaml",
                     "planner": "random",
                     "budget": 200,
                     "seed": 7,

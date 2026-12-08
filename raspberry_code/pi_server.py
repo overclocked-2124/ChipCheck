@@ -1,9 +1,10 @@
 """FastAPI bridge server running on the Raspberry Pi.
 
-Exposes the two hardware-abstracted APIs between the laptop backend/UI and
+Exposes the hardware-abstracted APIs between the laptop backend/UI and
 the Arduino Nano connected on USB serial (/dev/ttyUSB0):
   1. POST /api/tests   - validate logical inputs, resolve pins, dispatch to Nano
   2. GET  /api/results - return live board channel state and recorded results
+  3. POST /api/config  - dynamically select which Nano pin is the testing output
 """
 
 from __future__ import annotations
@@ -50,8 +51,12 @@ class SubmitTestRequest(BaseModel):
     settle_ms: Optional[int] = Field(default=None, ge=0, le=10000)
 
 
+class ConfigureOutputPinRequest(BaseModel):
+    output_pin: str = Field(..., min_length=1)
+
+
 class PiBridgeState:
-    """Thread-safe in-memory state for live 3D board visualization and history."""
+    """Thread-safe in-memory state for live board visualization and history."""
 
     def __init__(self, config: BenchConfig):
         self.config = config
@@ -62,11 +67,12 @@ class PiBridgeState:
         self.live_state: dict[str, Any] = {
             "experiment_id": None,
             "status": "IDLE",
-            "channels": self._idle_channels(),
+            "channels": self.idle_channels(),
             "updated_at": _utc_now_iso(),
         }
 
-    def _idle_channels(self) -> list[dict[str, Any]]:
+    def idle_channels(self, cfg: Optional[BenchConfig] = None) -> list[dict[str, Any]]:
+        target = cfg or self.config
         channels = [
             {
                 "name": spec.name,
@@ -81,9 +87,9 @@ class PiBridgeState:
                 "active": False,
                 "working": None,
             }
-            for spec in self.config.inputs.values()
+            for spec in target.inputs.values()
         ]
-        for spec in self.config.outputs.values():
+        for spec in target.outputs.values():
             channels.append({
                 "name": spec.name,
                 "role": spec.role,
@@ -253,9 +259,9 @@ def create_app(
         if not driver.is_connected():
             try:
                 driver.connect()
-                logger.info("Connected to Arduino Nano on %s", config.serial_port)
+                logger.info("Connected to Arduino Nano on %s", state.config.serial_port)
             except Exception as exc:
-                logger.warning("Nano not ready at startup (%s): %s", config.serial_port, exc)
+                logger.warning("Nano not ready at startup (%s): %s", state.config.serial_port, exc)
         yield
         try:
             driver.safe()
@@ -264,7 +270,7 @@ def create_app(
 
     app = FastAPI(
         title="ChipCheck Raspberry Pi Bridge",
-        version="1.0.0",
+        version="1.1.0",
         lifespan=lifespan,
     )
     app.state.bridge = state
@@ -281,6 +287,7 @@ def create_app(
             )
 
     def _run_test_worker(
+        cfg_snapshot: BenchConfig,
         campaign_id: str,
         experiment_id: int,
         normalized_inputs: dict[str, float],
@@ -292,8 +299,8 @@ def create_app(
             reply = driver.execute_test(experiment_id, raw_values, settle_ms)
             duration_ms = int(round((time.monotonic() - started_monotonic) * 1000))
             completed_at = _utc_now_iso()
-            channels = _build_completed_channels(config, normalized_inputs, raw_values, reply)
-            metrics = _build_metrics(config, normalized_inputs, reply)
+            channels = _build_completed_channels(cfg_snapshot, normalized_inputs, raw_values, reply)
+            metrics = _build_metrics(cfg_snapshot, normalized_inputs, reply)
             with state.lock:
                 rec = state.campaigns[campaign_id][experiment_id]
                 rec["status"] = "COMPLETED"
@@ -334,6 +341,47 @@ def create_app(
                 if state.active_experiment_id == experiment_id:
                     state.active_experiment_id = None
 
+    @app.post("/api/config")
+    def configure_output_pin(
+        req: ConfigureOutputPinRequest,
+        _: None = Depends(verify_auth),
+    ) -> dict[str, Any]:
+        if not driver.is_connected():
+            raise HTTPException(
+                status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+                detail="Arduino Nano is disconnected",
+            )
+
+        with state.lock:
+            if state.active_experiment_id is not None:
+                raise HTTPException(
+                    status_code=status.HTTP_409_CONFLICT,
+                    detail=f"Cannot reconfigure pins while experiment {state.active_experiment_id} is running",
+                )
+            try:
+                new_config = state.config.with_output_pin(req.output_pin)
+            except ValueError as exc:
+                raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
+
+            try:
+                driver.configure_pins(new_config.input_pin_numbers, new_config.output_pin_number)
+            except Exception as exc:
+                raise HTTPException(status_code=status.HTTP_502_BAD_GATEWAY, detail=str(exc)) from exc
+
+            state.config = new_config
+            state.live_state = {
+                "experiment_id": None,
+                "status": "IDLE",
+                "channels": state.idle_channels(new_config),
+                "updated_at": _utc_now_iso(),
+            }
+            return {
+                "ok": True,
+                "output_pin": new_config.output_pin,
+                "input_pins": list(new_config.inputs.keys()),
+                "bench_config": new_config.to_public_dict(),
+            }
+
     @app.post("/api/tests", status_code=status.HTTP_202_ACCEPTED)
     def submit_test(
         req: SubmitTestRequest,
@@ -345,19 +393,20 @@ def create_app(
                 detail="Arduino Nano is disconnected",
             )
 
-        normalized_inputs, raw_values, applied_inputs, running_channels = _quantize_inputs(
-            config, req.inputs
-        )
-        settle_ms = req.settle_ms if req.settle_ms is not None else config.default_settle_ms
-        received_at = _utc_now_iso()
-        started_monotonic = time.monotonic()
-
         with state.lock:
             if state.active_experiment_id is not None:
                 raise HTTPException(
                     status_code=status.HTTP_409_CONFLICT,
                     detail=f"Nano is busy running experiment {state.active_experiment_id}",
                 )
+            cfg_snapshot = state.config
+            normalized_inputs, raw_values, applied_inputs, running_channels = _quantize_inputs(
+                cfg_snapshot, req.inputs
+            )
+            settle_ms = req.settle_ms if req.settle_ms is not None else cfg_snapshot.default_settle_ms
+            received_at = _utc_now_iso()
+            started_monotonic = time.monotonic()
+
             campaign_tests = state.campaigns.setdefault(req.campaign_id, {})
             if req.experiment_id in campaign_tests:
                 raise HTTPException(
@@ -392,6 +441,7 @@ def create_app(
         worker = threading.Thread(
             target=_run_test_worker,
             args=(
+                cfg_snapshot,
                 req.campaign_id,
                 req.experiment_id,
                 normalized_inputs,
@@ -441,8 +491,8 @@ def create_app(
                 "campaign_id": target_campaign,
                 "device_connected": driver.is_connected(),
                 "active_experiment_id": state.active_experiment_id,
-                "bench_config": config.to_public_dict(),
-                "live_state": state.live_state,
+                "bench_config": state.config.to_public_dict(),
+                "live_state": dict(state.live_state),
                 "count": len(items),
                 "items": items,
             }
@@ -460,12 +510,17 @@ def main() -> int:
         help="Path to bench_config.json",
     )
     parser.add_argument("--serial-port", default=None, help="Override serial port (default from config)")
+    parser.add_argument("--output-pin", default=None, help="Override output/testing pin (default from config)")
     parser.add_argument("--mock", action="store_true", help="Use MockNanoDriver instead of serial hardware")
     parser.add_argument("--token", default=None, help="Optional Bearer token")
     args = parser.parse_args()
 
     logging.basicConfig(level=logging.INFO, format="%(asctime)s [%(levelname)s] %(name)s: %(message)s")
-    bench_config = load_bench_config(args.config, serial_port_override=args.serial_port)
+    bench_config = load_bench_config(
+        args.config,
+        serial_port_override=args.serial_port,
+        output_pin_override=args.output_pin,
+    )
 
     if args.mock:
         driver: BaseNanoDriver = MockNanoDriver(

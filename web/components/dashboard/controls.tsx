@@ -6,7 +6,18 @@ import { Button } from "@/components/base/buttons/button";
 import { Meter } from "@/components/base/meter/meter";
 import { NumberField } from "@/components/base/number-field/number-field";
 import { SegmentedControl, SegmentedControlItem } from "@/components/base/segmented-control/segmented-control";
-import { ACTIVE, counts, type Campaign, type Mode, type Planner, type StartRequest, type Trial } from "@/lib/contract";
+import {
+  ACTIVE,
+  ALL_PINS,
+  counts,
+  type Campaign,
+  type ChannelDef,
+  type Mode,
+  type NanoPin,
+  type Planner,
+  type StartRequest,
+  type Trial,
+} from "@/lib/contract";
 import type { Command } from "@/lib/source";
 import { PieChart } from "@mui/x-charts/PieChart";
 import { C } from "@/components/charts/chart-theme";
@@ -15,15 +26,28 @@ import { Panel } from "./panel";
 interface Props {
   campaign: Campaign | null;
   trials: Trial[];
+  channels: readonly ChannelDef[];
+  outputPin: NanoPin;
   ready: boolean;
   piAvailable: boolean;
+  onOutputPinChange: (pin: NanoPin) => void;
   onStart: (request: StartRequest) => void;
   onCommand: (action: Command) => void;
 }
 
-export function Controls({ campaign, trials, ready, piAvailable, onStart, onCommand }: Props) {
+export function Controls({
+  campaign,
+  trials,
+  channels,
+  outputPin,
+  ready,
+  piAvailable,
+  onOutputPinChange,
+  onStart,
+  onCommand,
+}: Props) {
   const [planner, setPlanner] = useState<Planner>("tpe");
-  const [budget, setBudget] = useState(1000); // the backend's default
+  const [budget, setBudget] = useState(1000);
   const [mode, setMode] = useState<Mode>("simulator");
   const [seed, setSeed] = useState(42);
   const status = campaign?.status ?? "idle";
@@ -49,6 +73,29 @@ export function Controls({ campaign, trials, ready, piAvailable, onStart, onComm
         </SegmentedControl>
         {!piAvailable && <span className="text-caption-1-medium text-text-secondary">The Raspberry Pi needs the backend and a reachable Pi.</span>}
       </div>
+
+      <div className="flex flex-col gap-1">
+        <label htmlFor="output-pin-select" className="text-body-medium">
+          Testing (output) pin
+        </label>
+        <select
+          id="output-pin-select"
+          value={outputPin}
+          disabled={active}
+          onChange={(e) => onOutputPinChange(e.target.value as NanoPin)}
+          className="h-9 rounded-xl border border-border-button-default bg-background-primary-default px-3 text-body-medium text-text-primary outline-none focus:border-accent-500 disabled:cursor-not-allowed disabled:opacity-50"
+        >
+          {ALL_PINS.map((pin) => (
+            <option key={pin} value={pin}>
+              {pin} (output)
+            </option>
+          ))}
+        </select>
+        <span className="text-caption-1-medium text-text-secondary">
+          1 testing pin + {channels.length} inputs ({ALL_PINS.length} pins total; A0, A1 excluded).
+        </span>
+      </div>
+
       <div className="flex flex-col gap-1">
         <span className="text-body-medium">Planner</span>
         <SegmentedControl
@@ -68,17 +115,26 @@ export function Controls({ campaign, trials, ready, piAvailable, onStart, onComm
       </div>
       <div className="flex flex-wrap gap-2">
         {!active && (
-          <Button leadingIcon={RiPlayFill} disabled={!ready || !valid} onClick={() => onStart({ planner, budget, seed, mode: piAvailable ? mode : "simulator" })}>
+          <Button
+            leadingIcon={RiPlayFill}
+            disabled={!ready || !valid}
+            onClick={() => onStart({ planner, budget, seed, mode: piAvailable ? mode : "simulator", outputPin })}
+          >
             Start campaign
           </Button>
         )}
-        {active && <Button variant="danger" leadingIcon={RiStopFill} disabled={status === "stopping"} onClick={() => onCommand("stop")}>{status === "stopping" ? "Stopping" : "Stop"}</Button>}
+        {active && (
+          <Button variant="danger" leadingIcon={RiStopFill} disabled={status === "stopping"} onClick={() => onCommand("stop")}>
+            {status === "stopping" ? "Stopping" : "Stop"}
+          </Button>
+        )}
       </div>
       <Meter label="Budget used" value={done} maxValue={total} valueLabel={`${done} of ${total}`} />
       {done + probes > 0 && <Spend trials={trials} />}
       {campaign && (
         <p className="text-caption-1-medium text-text-secondary">
-          {campaign.mode === "pi" ? "On the Raspberry Pi" : "On the simulator"}, {status}.{probes > 0 && ` Plus ${probes} edge probes, which are outside the budget.`}
+          {campaign.mode === "pi" ? "On the Raspberry Pi" : "On the simulator"} (output {campaign.outputPin}), {status}.
+          {probes > 0 && ` Plus ${probes} edge probes, which are outside the budget.`}
         </p>
       )}
     </Panel>

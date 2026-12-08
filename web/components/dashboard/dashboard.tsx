@@ -5,7 +5,7 @@ import { ThemeToggle } from "@/components/application/theme/theme-toggle";
 import { Chip } from "@/components/base/badges/chip";
 import { Notification } from "@/components/base/notification/notification";
 import { Skeleton } from "@/components/base/skeleton/skeleton";
-import { CHANNELS, OUTPUT, initialState, reduce, type Devices } from "@/lib/contract";
+import { ACTIVE, channelsForOutput, initialState, reduce, type Devices } from "@/lib/contract";
 import { createSimSource } from "@/lib/sim";
 import { createLiveSource } from "@/lib/source";
 import { BenchFigure } from "@/components/bench/bench-figure";
@@ -37,75 +37,86 @@ export function Dashboard() {
     action.catch((e: Error) => setError(e.message));
   };
 
-  // Charts follow a deferred copy, so hundreds of fast edge probes never block the bench.
   const trials = useDeferredValue(state.trials);
+  const active = Boolean(state.campaign && ACTIVE.includes(state.campaign.status));
+  const outputPin = state.campaign && active ? state.campaign.outputPin : state.outputPin;
+  const channels = useMemo(() => channelsForOutput(outputPin), [outputPin]);
   const fast = state.campaign?.status === "running" && state.trials.at(-1)?.phase === "boundary";
   const replayed = state.trials.find((t) => t.id === selected);
   const shown = replayed ?? state.trials.at(-1);
   const regions = state.campaign?.regions ?? [];
   const problem = error ?? state.campaign?.error ?? (state.devices.backend === "disconnected" ? "Can't reach the backend. Retrying." : null);
-  // The drawing is wired to fixed pins; say so if the Pi's bench_config disagrees.
-  const drawn = [...CHANNELS.map((c) => [c.key, c.pin] as const), [OUTPUT.key, OUTPUT.pin] as const];
-  const mismatch = drawn.filter(([key, pin]) => state.pins[key] && state.pins[key] !== pin).map(([key, pin]) => `${key} is on ${state.pins[key]}, drawn on ${pin}`);
+  const canSelectOutputPin = !active && (source.simulated || state.devices.backend === "connected");
 
   return (
     <ChartTheme>
-    <main className="mx-auto flex max-w-[1400px] flex-col gap-4 p-4 md:p-6">
-      <header className="flex flex-wrap items-center justify-between gap-3">
-        <div className="flex flex-wrap items-center gap-3">
-          <span aria-hidden className="flex size-9 items-center justify-center rounded-xl bg-accent-500 text-text-white"><RiCpuLine className="size-5" /></span>
-          <h1 className="text-title-2-medium">ChipCheck</h1>
-          {source.simulated && <Chip color="yellow" variant="caption">Simulated data</Chip>}
-        </div>
-        <div className="flex flex-wrap items-center gap-2">
-          {DEVICES.map(([key, label]) => {
-            const link = state.devices[key];
-            return (
-              <Chip key={key} variant="caption" color={link === "connected" ? "lime" : link === "disconnected" ? "rose" : "neutral"}>
-                {label}: {source.simulated ? "not used" : link}
-              </Chip>
-            );
-          })}
-          <ThemeToggle appearance="segmented" size="small" />
-        </div>
-      </header>
-
-      {source.simulated && (
-        <p className="text-body-regular text-text-secondary">
-          No backend is connected. Test values are random, the planner choice has no effect, and results are not from hardware.
-        </p>
-      )}
-      {mismatch.length > 0 && <Notification status="information" title="Wiring differs from the drawing" description={mismatch.join("; ")} />}
-      {problem && <Notification status="error" title="Something went wrong" description={problem} dismissible={Boolean(error)} onDismiss={() => setError(null)} />}
-
-      {!state.loaded && state.devices.backend !== "disconnected" ? (
-        <Skeleton className="h-96 rounded-3xl" />
-      ) : (
-        <>
-          <Summary trials={trials} campaign={state.campaign} animate={!fast} />
-          <div className="grid items-start gap-4 xl:grid-cols-[minmax(0,1fr)_19rem]">
-            <BenchFigure trial={shown} running={state.campaign?.status === "running"} replaying={Boolean(replayed)} onLive={() => setSelected(null)} />
-            <Controls
-              campaign={state.campaign}
-              trials={state.trials}
-              ready={source.simulated || state.devices.backend === "connected"}
-              piAvailable={!source.simulated && state.devices.pi === "connected"}
-              onStart={(request) => { setSelected(null); run(source.start(request)); }}
-              onCommand={(action) => run(source.command(action))}
-            />
+      <main className="mx-auto flex max-w-[1400px] flex-col gap-4 p-4 md:p-6">
+        <header className="flex flex-wrap items-center justify-between gap-3">
+          <div className="flex flex-wrap items-center gap-3">
+            <span aria-hidden className="flex size-9 items-center justify-center rounded-xl bg-accent-500 text-text-white"><RiCpuLine className="size-5" /></span>
+            <h1 className="text-title-2-medium">ChipCheck</h1>
+            {source.simulated && <Chip color="yellow" variant="caption">Simulated data</Chip>}
           </div>
-          <FaultWindow trials={trials} regions={regions} selected={shown} />
-          <div className="grid items-start gap-4 xl:grid-cols-[3fr_2fr]">
-            <Timeline trials={trials} selected={shown} onSelect={setSelected} animate={!fast} />
-            <RangeDial trials={trials} regions={regions} />
+          <div className="flex flex-wrap items-center gap-2">
+            {DEVICES.map(([key, label]) => {
+              const link = state.devices[key];
+              return (
+                <Chip key={key} variant="caption" color={link === "connected" ? "lime" : link === "disconnected" ? "rose" : "neutral"}>
+                  {label}: {source.simulated ? "not used" : link}
+                </Chip>
+              );
+            })}
+            <ThemeToggle appearance="segmented" size="small" />
           </div>
-          <Pairs trials={trials} regions={regions} selected={shown} onSelect={setSelected} animate={!fast} />
-          <Parallel trials={trials} regions={regions} selected={replayed} onSelect={setSelected} />
-          <Pace trials={trials} budget={state.campaign?.budget ?? 60} animate={!fast} />
-          <TrialTable trials={state.trials} onSelect={setSelected} />
-        </>
-      )}
-    </main>
+        </header>
+
+        {source.simulated && (
+          <p className="text-body-regular text-text-secondary">
+            No backend is connected. Test values are random, the planner choice has no effect, and results are not from hardware.
+          </p>
+        )}
+        {problem && <Notification status="error" title="Something went wrong" description={problem} dismissible={Boolean(error)} onDismiss={() => setError(null)} />}
+
+        {!state.loaded && state.devices.backend !== "disconnected" ? (
+          <Skeleton className="h-96 rounded-3xl" />
+        ) : (
+          <>
+            <Summary trials={trials} campaign={state.campaign} channels={channels} outputPin={outputPin} animate={!fast} />
+            <div className="grid items-start gap-4 xl:grid-cols-[minmax(0,1fr)_19rem]">
+              <BenchFigure
+                trial={shown}
+                channels={channels}
+                outputPin={outputPin}
+                canSelectOutputPin={canSelectOutputPin}
+                onSelectOutputPin={(pin) => run(source.setOutputPin(pin))}
+                running={active}
+                replaying={Boolean(replayed)}
+                onLive={() => setSelected(null)}
+              />
+              <Controls
+                campaign={state.campaign}
+                trials={state.trials}
+                channels={channels}
+                outputPin={outputPin}
+                ready={source.simulated || state.devices.backend === "connected"}
+                piAvailable={!source.simulated && state.devices.pi === "connected"}
+                onOutputPinChange={(pin) => run(source.setOutputPin(pin))}
+                onStart={(request) => { setSelected(null); run(source.start(request)); }}
+                onCommand={(action) => run(source.command(action))}
+              />
+            </div>
+            <FaultWindow trials={trials} regions={regions} channels={channels} selected={shown} />
+            <div className="grid items-start gap-4 xl:grid-cols-[3fr_2fr]">
+              <Timeline trials={trials} channels={channels} selected={shown} onSelect={setSelected} animate={!fast} />
+              <RangeDial trials={trials} regions={regions} channels={channels} />
+            </div>
+            <Pairs trials={trials} regions={regions} channels={channels} selected={shown} onSelect={setSelected} animate={!fast} />
+            <Parallel trials={trials} regions={regions} channels={channels} selected={replayed} onSelect={setSelected} />
+            <Pace trials={trials} channels={channels} budget={state.campaign?.budget ?? 1000} animate={!fast} />
+            <TrialTable trials={state.trials} channels={channels} outputPin={outputPin} onSelect={setSelected} />
+          </>
+        )}
+      </main>
     </ChartTheme>
   );
 }

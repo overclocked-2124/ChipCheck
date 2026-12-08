@@ -1,9 +1,15 @@
 // Everything in the gallery comes from runs.json: real chipcheck campaigns run against the
-// backend's mock Nano (planner and fault box from the repo, no hardware).
-import { CHANNELS, V_MAX } from "@/lib/contract";
+// backend's mock Nano (4-pin reference fixture, no hardware).
+import { V_MAX } from "@/lib/contract";
 import raw from "./runs.json";
 
-export { CHANNELS as PINS, V_MAX };
+export const PINS = [
+  { key: "led1", name: "Blue", label: "LED 1", pin: "D3", color: "var(--color-chart-6)", tone: "text-chart-6" },
+  { key: "led2", name: "Green", label: "LED 2", pin: "D5", color: "var(--color-chart-7)", tone: "text-chart-7" },
+  { key: "led3", name: "Yellow", label: "LED 3", pin: "D6", color: "var(--color-chart-8)", tone: "text-chart-8" },
+  { key: "led4", name: "Purple", label: "LED 4", pin: "D9", color: "var(--color-chart-5)", tone: "text-chart-5" },
+] as const;
+export { V_MAX };
 export const PHASES = ["Explore", "Search", "Replay", "Edge probes"] as const;
 export const PHASE_COLORS = ["var(--color-accent-300)", "var(--color-accent-600)", "var(--color-chart-9)", "var(--color-text-tertiary)"];
 export const TPE = "var(--color-accent-500)";

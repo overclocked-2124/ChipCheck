@@ -5,6 +5,7 @@ import {
   boxCorners, cylinder, depthOf, faceTextSvg, figureSvg, fitProjection, iso, slabOf, solidSvg, topMatrix,
   type Point3, type Projection,
 } from "../iso/iso-kit.ts";
+import { ALL_PINS, DEFAULT_OUTPUT_PIN, type NanoPin } from "../../lib/contract.ts";
 
 const S = 4;
 const W = 1200, H = 600;
@@ -46,7 +47,7 @@ function paint(items: Item[], P: Projection) {
   return out;
 }
 
-export function buildScene() {
+export function buildScene(outputPin: NanoPin = DEFAULT_OUTPUT_PIN) {
   const extent = { x: -10 * S, y: -14 * S, w: 216 * S, d: 82 * S, r: 6 * S };
   const P = fitProjection([...boxCorners(extent, -3 * S, 0), ...boxCorners({ ...extent, y: 0, d: 56 * S }, 0, 22 * S)], W, H, { pad: 10, azimuth: 68, elevation: 46 });
   const at = (x: number, y: number, z: number) => iso(mm([x, y, z]), P);
@@ -147,10 +148,33 @@ export function buildScene() {
   const pinX = (i: number) => nx + 4.72 + i * 2.54;
   let nanoPrint = "";
   NANO_BACK.forEach((name, i) => {
-    nanoPrint += disc(pinX(i), ny + 1.27, nz, 0.95, "gold-pad") + text(pinX(i) - 0.45, ny + 2.6, nz, name, 1.25, "silk-pin", "start", "y");
+    const px = pinX(i), py = ny + 1.27;
+    const isPool = (ALL_PINS as readonly string[]).includes(name);
+    const isOut = name === outputPin;
+    nanoPrint += disc(px, py, nz, 0.95, "gold-pad") + text(px - 0.45, ny + 2.6, nz, name, 1.25, "silk-pin", "start", "y");
+    if (isPool) {
+      const [sx, sy] = at(px, py, nz + 0.15);
+      nanoPrint += `<circle data-pin-glow="${name}" data-role="${isOut ? "output" : "input"}" class="pin-led" cx="${sx.toFixed(1)}" cy="${sy.toFixed(1)}" r="2.6" style="opacity:0"/>`;
+      if (isOut) {
+        nanoPrint += `<circle class="pin-led-ring" cx="${sx.toFixed(1)}" cy="${sy.toFixed(1)}" r="4.1"/>`;
+      }
+    }
   });
   NANO_FRONT.forEach((name, i) => {
-    nanoPrint += disc(pinX(i), ny + 16.51, nz, 0.95, "gold-pad") + text(pinX(i) - 0.45, ny + 15.3, nz, name, 1.25, "silk-pin", "end", "y");
+    const px = pinX(i), py = ny + 16.51;
+    const isPool = (ALL_PINS as readonly string[]).includes(name);
+    const isOut = name === outputPin;
+    nanoPrint += disc(px, py, nz, 0.95, "gold-pad") + text(px - 0.45, ny + 15.3, nz, name, 1.25, "silk-pin", "end", "y");
+    if (isPool) {
+      const [sx, sy] = at(px, py, nz + 0.15);
+      nanoPrint += `<circle data-pin-glow="${name}" data-role="${isOut ? "output" : "input"}" class="pin-led" cx="${sx.toFixed(1)}" cy="${sy.toFixed(1)}" r="2.6" style="opacity:0"/>`;
+      if (isOut) {
+        nanoPrint += `<circle class="pin-led-ring" cx="${sx.toFixed(1)}" cy="${sy.toFixed(1)}" r="4.1"/>`;
+      }
+    } else if (name === "A0" || name === "A1") {
+      const [sx, sy] = at(px, py, nz + 0.15);
+      nanoPrint += `<circle class="pin-muted" cx="${sx.toFixed(1)}" cy="${sy.toFixed(1)}" r="2.0"/>`;
+    }
   });
   for (const [x, y] of [[1.6, 1.6], [43.4, 1.6], [1.6, 16.4], [43.4, 16.4]]) nanoPrint += disc(nx + x, ny + y, nz, 0.9, "drill");
   nanoPrint += text(nx + 15, ny + 9.4, nz, "ARDUINO", 1.7, "silk", "middle") + text(nx + 15, ny + 11, nz, "NANO V3", 1.2, "silk", "middle");
@@ -273,8 +297,9 @@ export function buildScene() {
     const [sx, sy] = at(x, ROW.plus + 0.5, BB_TOP);
     return `<g class="tag" data-tag="${key}" transform="translate(${sx.toFixed(1)} ${sy.toFixed(1)})"><path d="M0 0V${drop}"/><circle r="2.5"/><g transform="translate(0 ${drop})"><rect x="-29" width="58" height="34" rx="8"/><text class="tag-pin" y="13" text-anchor="middle">${pin}</text><text class="tag-value" data-value="${key}" y="27" text-anchor="middle">0.00 V</text></g></g>`;
   };
-  let tags = LED_PINS.map((pin, n) => tag(col(LED_COLS[n]) + 1.27, `led${n}`, pin, n % 2 ? 50 : 12)).join("");
-  tags += tag(col(OUT_COL) + 1.27, "out", "D10 OUT", 12);
+  const samplePins = ALL_PINS.filter((p) => p !== outputPin).slice(0, 4);
+  let tags = samplePins.map((pin, n) => tag(col(LED_COLS[n]) + 1.27, `led${n}`, pin, n % 2 ? 50 : 12)).join("");
+  tags += tag(col(OUT_COL) + 1.27, "out", `${outputPin} OUT`, 12);
   const [bx, by] = at(col(OUT_COL) + 1.27, ROW.h, BB_TOP + 7);
   tags += `<g class="alarm" data-alarm><circle cx="${bx.toFixed(1)}" cy="${by.toFixed(1)}" r="26"/><circle cx="${bx.toFixed(1)}" cy="${by.toFixed(1)}" r="36"/></g>`;
 
@@ -284,7 +309,7 @@ export function buildScene() {
   const body = `<defs>${defs}</defs>${laptop}${desk}${mat}${pi}${eth}${usbPi}${board}${nano}${usbNano}${usbCable}${usbFlow}${wires}${outputs}${tags}`;
   const svg = figureSvg({
     width: W, height: H,
-    label: "Laptop on Ethernet to a Raspberry Pi 4, joined by USB to an Arduino Nano on a breadboard. Pins D3, D5, D6 and D9 drive four LEDs through resistors, and D10 drives the output LED under test.",
+    label: `Laptop on Ethernet to a Raspberry Pi 4, joined by USB to an Arduino Nano on a breadboard. 17 pins from D2..D13 and A2..A7 act as inputs (A0, A1 excluded) and ${outputPin} is selected as the testing output pin.`,
     body,
   });
 

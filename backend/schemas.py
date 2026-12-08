@@ -7,7 +7,8 @@ from pydantic import BaseModel, Field
 
 
 class StartCampaignRequest(BaseModel):
-    contract_path: str = Field(default="contracts/nano_5led.yaml")
+    contract_path: str = Field(default="contracts/nano_18pin.yaml")
+    output_pin: Optional[str] = Field(default=None)
     planner: Literal["tpe", "random"] = Field(default="tpe")
     benchmark: str = Field(default="R1")
     budget: int = Field(default=1000, ge=1, le=5000)
@@ -20,12 +21,18 @@ class StartCampaignRequest(BaseModel):
     settle_ms: Optional[int] = Field(default=None, ge=0, le=10000)
 
 
+class BenchPinConfigRequest(BaseModel):
+    output_pin: str = Field(..., min_length=1)
+    pi_url: Optional[str] = Field(default=None)
+
+
 class ManualTestRequest(BaseModel):
     inputs: dict[str, float | int | bool]
     campaign_id: Optional[str] = Field(default=None)
     pi_url: Optional[str] = Field(default=None)
     settle_ms: Optional[int] = Field(default=None, ge=0, le=10000)
-    contract_path: str = Field(default="contracts/nano_5led.yaml")
+    contract_path: str = Field(default="contracts/nano_18pin.yaml")
+    output_pin: Optional[str] = Field(default=None)
 
 
 class CampaignSummary(BaseModel):
@@ -33,6 +40,8 @@ class CampaignSummary(BaseModel):
     contract_id: str
     contract_path: str
     algorithm: str = "sutej2_tpe"
+    output_pin: Optional[str] = None
+    input_pins: list[str] = Field(default_factory=list)
     planner: str
     mode: str
     budget: int

@@ -1,7 +1,7 @@
 """FastAPI laptop backend for ChipCheck.
 
 Runs the exact existing ChipCheck algorithm (Optuna TPE/Random + safety
-validation + oracle + confirmation + 4D pin range localization) and
+validation + oracle + confirmation + N-pin range localization) and
 communicates with the Raspberry Pi 2-API bridge over HTTP.
 """
 
@@ -20,9 +20,9 @@ REPO_ROOT = Path(__file__).resolve().parent.parent
 if str(REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(REPO_ROOT))
 
-from backend.campaign_manager import CampaignManager
+from backend.campaign_manager import ALL_NANO_PINS, CampaignManager, _fallback_bench_config
 from backend.config import BackendSettings
-from backend.schemas import ManualTestRequest, StartCampaignRequest
+from backend.schemas import BenchPinConfigRequest, ManualTestRequest, StartCampaignRequest
 from chipcheck.contract import load_contract, validate_contract
 
 logger = logging.getLogger(__name__)
@@ -53,14 +53,28 @@ def create_app(
     @app.get("/api/health")
     def health(pi_url: Optional[str] = Query(default=None)) -> dict[str, Any]:
         pi_status = manager.query_pi_status(pi_url)
+        selected_out = manager.get_selected_output_pin()
+        bench_cfg = pi_status.get("bench_config") or _fallback_bench_config(selected_out)
         return {
             "status": "ok",
             "pi_url": (pi_url or cfg.pi_url).rstrip("/"),
             "pi_reachable": pi_status.get("reachable", False),
             "device_connected": pi_status.get("device_connected", False),
-            "bench_config": pi_status.get("bench_config"),
+            "all_pins": bench_cfg.get("all_pins", list(ALL_NANO_PINS)),
+            "output_pin": bench_cfg.get("output_pin", selected_out),
+            "input_pins": bench_cfg.get("input_pins", [p for p in ALL_NANO_PINS if p != selected_out]),
+            "bench_config": bench_cfg,
             "pi_error": pi_status.get("error"),
         }
+
+    @app.post("/api/bench/config")
+    def configure_bench(req: BenchPinConfigRequest) -> dict[str, Any]:
+        try:
+            return manager.configure_bench_output_pin(req.output_pin, pi_url=req.pi_url)
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+        except RuntimeError as exc:
+            raise HTTPException(status_code=409, detail=str(exc)) from exc
 
     @app.get("/api/contracts")
     def list_contracts() -> dict[str, Any]:

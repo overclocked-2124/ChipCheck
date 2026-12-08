@@ -67,6 +67,16 @@ class RaspiHttpExecutor(ExperimentExecutor):
         self.last_live_state = data.get("live_state")
         return data
 
+    def configure_output_pin(self, output_pin: str) -> dict[str, Any]:
+        """Reconfigure which Nano pin is the testing/output pin via POST /api/config."""
+        resp = self._client.post(
+            "/api/config",
+            json={"output_pin": output_pin},
+            headers=self._headers(),
+        )
+        resp.raise_for_status()
+        return resp.json()
+
     def execute(self, config: ExperimentConfig) -> ExecutionResult:
         """Submit one configuration to POST /api/tests and poll GET /api/results."""
         self.last_pi_item = None

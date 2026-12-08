@@ -13,10 +13,20 @@ from typing import Any, Optional, Sequence
 
 logger = logging.getLogger(__name__)
 
-# Matches Nano5LedFaultController.ino Option A default fault box (0..255 PWM).
-DEFAULT_OPTION_A_FAULT_BOXES: tuple[tuple[tuple[int, int], ...], ...] = (
-    ((62, 193), (78, 216), (39, 193), (54, 185)),
+# Canonical 18-pin Arduino Nano pool: D2..D13 and A2..A7.
+# D0/D1 (UART serial) and A0/A1 (GPIO 14/15) are intentionally excluded.
+ALL_NANO_PINS: tuple[str, ...] = (
+    "D2", "D3", "D4", "D5", "D6", "D7", "D8", "D9", "D10", "D11", "D12", "D13",
+    "A2", "A3", "A4", "A5", "A6", "A7",
 )
+ALLOWED_PIN_NUMBERS: frozenset[int] = frozenset({*range(2, 14), *range(16, 22)})
+
+MIN_INPUT_PINS = 4
+MAX_INPUT_PINS = 17
+
+# Matches Nano18PinFaultController.ino Option A fault box (0.30..3.00 V-eq).
+DEFAULT_OPTION_A_LOW = 23
+DEFAULT_OPTION_A_HIGH = 232
 
 
 class NanoProtocolError(RuntimeError):
@@ -24,9 +34,9 @@ class NanoProtocolError(RuntimeError):
 
 
 def parse_arduino_pin(pin_spec: str | int) -> int:
-    """Parse an Arduino pin label ('D3', 'A0', 3) into a GPIO pin number (2..19).
+    """Parse an Arduino pin label ('D2'..'D13', 'A2'..'A7') into a GPIO number.
 
-    Pins 0 and 1 are reserved for hardware UART RX/TX and rejected.
+    Pins D0/D1 (0/1 UART) and A0/A1 (14/15) are excluded and rejected.
     """
     if isinstance(pin_spec, bool):
         raise ValueError(f"Invalid Arduino pin specification: {pin_spec!r}")
@@ -40,22 +50,25 @@ def parse_arduino_pin(pin_spec: str | int) -> int:
             pin_num = int(text[1:])
         elif text.startswith("A"):
             analog_idx = int(text[1:])
-            if analog_idx < 0 or analog_idx > 5:
-                raise ValueError(f"Analog pin out of range (A0..A5): {pin_spec!r}")
+            if analog_idx < 0 or analog_idx > 7:
+                raise ValueError(f"Analog pin out of range (A2..A7): {pin_spec!r}")
             pin_num = 14 + analog_idx
         else:
             pin_num = int(text)
     else:
         raise ValueError(f"Unsupported pin type: {type(pin_spec).__name__}")
 
-    if pin_num < 2 or pin_num > 19:
-        raise ValueError(f"Arduino pin {pin_spec!r} (GPIO {pin_num}) must be between 2 and 19")
+    if pin_num not in ALLOWED_PIN_NUMBERS:
+        raise ValueError(
+            f"Arduino pin {pin_spec!r} (GPIO {pin_num}) is not allowed; "
+            "supported pins are D2..D13 (2..13) and A2..A7 (16..21); D0/D1 and A0/A1 are excluded"
+        )
     return pin_num
 
 
 def format_arduino_pin(pin_num: int) -> str:
     """Format a GPIO number into a readable Arduino pin label."""
-    if 14 <= pin_num <= 19:
+    if 14 <= pin_num <= 21:
         return f"A{pin_num - 14}"
     return f"D{pin_num}"
 
@@ -106,6 +119,8 @@ class BenchConfig:
     default_settle_ms: int
     inputs: dict[str, ChannelSpec]
     outputs: dict[str, ChannelSpec]
+    all_pins: tuple[str, ...] = ALL_NANO_PINS
+    output_pin: str = "D10"
 
     @property
     def input_pin_numbers(self) -> list[int]:
@@ -116,20 +131,82 @@ class BenchConfig:
         first_output = next(iter(self.outputs.values()))
         return first_output.pin_number
 
+    def with_output_pin(self, output_pin: str | int) -> "BenchConfig":
+        """Return a new BenchConfig reassigning output_pin within self.all_pins."""
+        out_num = parse_arduino_pin(output_pin)
+        out_label = format_arduino_pin(out_num)
+        if out_label not in self.all_pins:
+            raise ValueError(
+                f"Output pin {out_label!r} is not in bench pool {list(self.all_pins)}"
+            )
+
+        sample_in = next(iter(self.inputs.values()))
+        sample_out = next(iter(self.outputs.values()))
+        new_inputs: dict[str, ChannelSpec] = {}
+        for pin_label in self.all_pins:
+            if pin_label == out_label:
+                continue
+            pin_num = parse_arduino_pin(pin_label)
+            new_inputs[pin_label] = ChannelSpec(
+                name=pin_label,
+                role="input",
+                kind=sample_in.kind,
+                pin=pin_label,
+                pin_number=pin_num,
+                mode=sample_in.mode,
+                unit=sample_in.unit,
+                min_val=sample_in.min_val,
+                max_val=sample_in.max_val,
+                raw_max=sample_in.raw_max,
+            )
+
+        new_outputs = {
+            sample_out.name: ChannelSpec(
+                name=sample_out.name,
+                role="output",
+                kind=sample_out.kind,
+                pin=out_label,
+                pin_number=out_num,
+                mode=sample_out.mode,
+                unit=sample_out.unit,
+                metric_name=sample_out.metric_name or "output_working",
+            )
+        }
+        return BenchConfig(
+            serial_port=self.serial_port,
+            baudrate=self.baudrate,
+            serial_timeout_s=self.serial_timeout_s,
+            test_timeout_s=self.test_timeout_s,
+            default_settle_ms=self.default_settle_ms,
+            inputs=new_inputs,
+            outputs=new_outputs,
+            all_pins=self.all_pins,
+            output_pin=out_label,
+        )
+
     def to_public_dict(self) -> dict[str, Any]:
         return {
             "serial_port": self.serial_port,
             "baudrate": self.baudrate,
             "default_settle_ms": self.default_settle_ms,
+            "all_pins": list(self.all_pins),
+            "output_pin": self.output_pin,
+            "input_pins": list(self.inputs.keys()),
             "inputs": {k: v.to_public_dict() for k, v in self.inputs.items()},
             "outputs": {k: v.to_public_dict() for k, v in self.outputs.items()},
         }
+
+
+def _normalize_pin_label(pin_spec: str | int) -> tuple[str, int]:
+    pin_num = parse_arduino_pin(pin_spec)
+    return format_arduino_pin(pin_num), pin_num
 
 
 def load_bench_config(
     path: str | Path,
     serial_port_override: Optional[str] = None,
     pin_overrides: Optional[dict[str, str | int]] = None,
+    output_pin_override: Optional[str | int] = None,
 ) -> BenchConfig:
     """Load bench_config.json and validate all configurable Arduino pins."""
     with open(path, "r", encoding="utf-8") as fh:
@@ -137,48 +214,111 @@ def load_bench_config(
 
     overrides = dict(pin_overrides or {})
     inputs: dict[str, ChannelSpec] = {}
-    for name, cfg in raw.get("inputs", {}).items():
-        pin_raw = overrides.get(name, cfg["pin"])
-        pin_num = parse_arduino_pin(pin_raw)
-        pin_label = str(pin_raw).upper() if isinstance(pin_raw, str) and pin_raw.strip().upper().startswith(("D", "A")) else format_arduino_pin(pin_num)
-        min_val = float(cfg.get("min", 0.0))
-        max_val = float(cfg.get("max", 3.3))
-        raw_max = int(cfg.get("raw_max", 255))
-        if max_val <= min_val:
-            raise ValueError(f"Input channel '{name}' must have max > min")
-        if raw_max < 1:
-            raise ValueError(f"Input channel '{name}' must have raw_max >= 1")
-        inputs[name] = ChannelSpec(
-            name=name,
-            role="input",
-            kind=str(cfg.get("kind", "led")),
-            pin=pin_label,
-            pin_number=pin_num,
-            mode=str(cfg.get("mode", "pwm")),
-            unit=str(cfg.get("unit", "V")),
-            min_val=min_val,
-            max_val=max_val,
-            raw_max=raw_max,
-        )
-
     outputs: dict[str, ChannelSpec] = {}
-    for name, cfg in raw.get("outputs", {}).items():
-        pin_raw = overrides.get(name, cfg["pin"])
-        pin_num = parse_arduino_pin(pin_raw)
-        pin_label = str(pin_raw).upper() if isinstance(pin_raw, str) and pin_raw.strip().upper().startswith(("D", "A")) else format_arduino_pin(pin_num)
-        outputs[name] = ChannelSpec(
-            name=name,
-            role="output",
-            kind=str(cfg.get("kind", "led")),
-            pin=pin_label,
-            pin_number=pin_num,
-            mode=str(cfg.get("mode", "digital")),
-            unit=str(cfg.get("unit", "bool")),
-            metric_name=str(cfg.get("metric_name", "output_working")),
-        )
 
-    if len(inputs) != 4:
-        raise ValueError(f"Expected 4 configured input channels, found {len(inputs)}")
+    if "all_pins" in raw:
+        pool_labels: list[str] = []
+        seen_pool: set[int] = set()
+        for entry in raw["all_pins"]:
+            label, num = _normalize_pin_label(entry)
+            if num in seen_pool:
+                raise ValueError(f"Duplicate pin in all_pins: {label}")
+            seen_pool.add(num)
+            pool_labels.append(label)
+
+        all_pins = tuple(pool_labels)
+        raw_out = output_pin_override if output_pin_override is not None else raw.get("output_pin", "D10")
+        out_label, out_num = _normalize_pin_label(raw_out)
+        if out_label not in all_pins:
+            raise ValueError(f"Configured output_pin {out_label!r} is not in all_pins {list(all_pins)}")
+
+        in_def = raw.get("input_defaults", {})
+        min_val = float(in_def.get("min", 0.0))
+        max_val = float(in_def.get("max", 3.3))
+        raw_max = int(in_def.get("raw_max", 255))
+        if max_val <= min_val:
+            raise ValueError("input_defaults must have max > min")
+        if raw_max < 1:
+            raise ValueError("input_defaults must have raw_max >= 1")
+
+        for label in all_pins:
+            if label == out_label:
+                continue
+            pin_num = parse_arduino_pin(label)
+            inputs[label] = ChannelSpec(
+                name=label,
+                role="input",
+                kind=str(in_def.get("kind", "led")),
+                pin=label,
+                pin_number=pin_num,
+                mode=str(in_def.get("mode", "pwm")),
+                unit=str(in_def.get("unit", "V")),
+                min_val=min_val,
+                max_val=max_val,
+                raw_max=raw_max,
+            )
+
+        out_def = raw.get("output_defaults", {})
+        out_name = str(out_def.get("name", "out_led"))
+        outputs[out_name] = ChannelSpec(
+            name=out_name,
+            role="output",
+            kind=str(out_def.get("kind", "led")),
+            pin=out_label,
+            pin_number=out_num,
+            mode=str(out_def.get("mode", "digital")),
+            unit=str(out_def.get("unit", "bool")),
+            metric_name=str(out_def.get("metric_name", "output_working")),
+        )
+    else:
+        for name, cfg in raw.get("inputs", {}).items():
+            pin_raw = overrides.get(name, cfg["pin"])
+            pin_label, pin_num = _normalize_pin_label(pin_raw)
+            min_val = float(cfg.get("min", 0.0))
+            max_val = float(cfg.get("max", 3.3))
+            raw_max = int(cfg.get("raw_max", 255))
+            if max_val <= min_val:
+                raise ValueError(f"Input channel '{name}' must have max > min")
+            if raw_max < 1:
+                raise ValueError(f"Input channel '{name}' must have raw_max >= 1")
+            inputs[name] = ChannelSpec(
+                name=name,
+                role="input",
+                kind=str(cfg.get("kind", "led")),
+                pin=pin_label,
+                pin_number=pin_num,
+                mode=str(cfg.get("mode", "pwm")),
+                unit=str(cfg.get("unit", "V")),
+                min_val=min_val,
+                max_val=max_val,
+                raw_max=raw_max,
+            )
+
+        for name, cfg in raw.get("outputs", {}).items():
+            pin_raw = (
+                output_pin_override
+                if output_pin_override is not None
+                else overrides.get(name, cfg["pin"])
+            )
+            pin_label, pin_num = _normalize_pin_label(pin_raw)
+            outputs[name] = ChannelSpec(
+                name=name,
+                role="output",
+                kind=str(cfg.get("kind", "led")),
+                pin=pin_label,
+                pin_number=pin_num,
+                mode=str(cfg.get("mode", "digital")),
+                unit=str(cfg.get("unit", "bool")),
+                metric_name=str(cfg.get("metric_name", "output_working")),
+            )
+
+        all_pins = tuple([*(spec.pin for spec in inputs.values()), *(spec.pin for spec in outputs.values())])
+        out_label = next(iter(outputs.values())).pin if outputs else "D10"
+
+    if not (MIN_INPUT_PINS <= len(inputs) <= MAX_INPUT_PINS):
+        raise ValueError(
+            f"Expected {MIN_INPUT_PINS}..{MAX_INPUT_PINS} configured input channels, found {len(inputs)}"
+        )
     if len(outputs) != 1:
         raise ValueError(f"Expected 1 configured output channel, found {len(outputs)}")
 
@@ -199,6 +339,8 @@ def load_bench_config(
         default_settle_ms=int(raw.get("default_settle_ms", 300)),
         inputs=inputs,
         outputs=outputs,
+        all_pins=all_pins,
+        output_pin=out_label,
     )
 
 
@@ -254,7 +396,7 @@ def _parse_nano_reply_line(line: str, expected_id: int, expected_inputs: int) ->
 
 
 class BaseNanoDriver(abc.ABC):
-    """Abstract interface for controlling the 5-LED Arduino Nano fixture."""
+    """Abstract interface for controlling the Arduino Nano pin fixture."""
 
     @abc.abstractmethod
     def connect(self) -> None:
@@ -287,7 +429,7 @@ class BaseNanoDriver(abc.ABC):
 
 
 class NanoSerialDriver(BaseNanoDriver):
-    """USB serial driver talking to Nano5LedFaultController.ino."""
+    """USB serial driver talking to Nano18PinFaultController.ino."""
 
     def __init__(
         self,
@@ -307,7 +449,11 @@ class NanoSerialDriver(BaseNanoDriver):
         self.test_timeout_s = test_timeout_s
         self.boot_delay_s = boot_delay_s
         self.handshake_timeout_s = handshake_timeout_s
-        self._input_pins = list(input_pins) if input_pins is not None else [3, 5, 6, 9]
+        self._input_pins = (
+            [int(p) for p in input_pins]
+            if input_pins is not None
+            else [parse_arduino_pin(p) for p in ALL_NANO_PINS if p != "D10"]
+        )
         self._output_pin = int(output_pin)
         self._serial = serial_device
         self._connected = False
@@ -368,22 +514,30 @@ class NanoSerialDriver(BaseNanoDriver):
         self.configure_pins(self._input_pins, self._output_pin)
 
     def configure_pins(self, input_pins: Sequence[int], output_pin: int) -> None:
-        if len(input_pins) != 4:
-            raise ValueError(f"Expected 4 input pins, got {len(input_pins)}")
+        if not (MIN_INPUT_PINS <= len(input_pins) <= MAX_INPUT_PINS):
+            raise ValueError(
+                f"Expected {MIN_INPUT_PINS}..{MAX_INPUT_PINS} input pins, got {len(input_pins)}"
+            )
         pins = [int(p) for p in input_pins]
         out_pin = int(output_pin)
+        for p in [*pins, out_pin]:
+            if p not in ALLOWED_PIN_NUMBERS:
+                raise ValueError(f"Arduino GPIO {p} is not in allowed pins {sorted(ALLOWED_PIN_NUMBERS)}")
+        if len(set([*pins, out_pin])) != len(pins) + 1:
+            raise ValueError("All configured input and output pins must be distinct")
 
         with self._lock:
             if not self.is_connected():
                 raise NanoProtocolError("Nano is not connected")
-            cmd = f"CFG,{pins[0]},{pins[1]},{pins[2]},{pins[3]},{out_pin}"
+            joined = ",".join(str(p) for p in pins)
+            cmd = f"CFG,{len(pins)},{joined},{out_pin}"
             self._write_line(cmd)
             deadline = time.monotonic() + max(self.serial_timeout_s * 2.0, 2.0)
             while time.monotonic() < deadline:
                 reply = self._read_line()
                 if not reply:
                     continue
-                expected = f"CFG_OK,{pins[0]},{pins[1]},{pins[2]},{pins[3]},{out_pin}"
+                expected = f"CFG_OK,{len(pins)},{joined},{out_pin}"
                 if reply == expected:
                     self._input_pins = pins
                     self._output_pin = out_pin
@@ -399,15 +553,18 @@ class NanoSerialDriver(BaseNanoDriver):
         raw_values: Sequence[int],
         settle_ms: int,
     ) -> NanoReply:
-        if len(raw_values) != 4:
-            raise ValueError(f"Expected 4 PWM values, got {len(raw_values)}")
+        if len(raw_values) != len(self._input_pins):
+            raise ValueError(
+                f"Expected {len(self._input_pins)} PWM values, got {len(raw_values)}"
+            )
         values = [int(v) for v in raw_values]
 
         with self._lock:
             if not self.is_connected():
                 raise NanoProtocolError("Nano is not connected")
 
-            cmd = f"T,{experiment_id},{values[0]},{values[1]},{values[2]},{values[3]},{int(settle_ms)}"
+            joined = ",".join(str(v) for v in values)
+            cmd = f"T,{experiment_id},{len(values)},{joined},{int(settle_ms)}"
             self._write_line(cmd)
             deadline = time.monotonic() + max(self.test_timeout_s, settle_ms / 1000.0 + 3.0)
             while time.monotonic() < deadline:
@@ -454,12 +611,16 @@ class MockNanoDriver(BaseNanoDriver):
         input_pins: Optional[Sequence[int]] = None,
         output_pin: int = 10,
     ):
-        self.fault_boxes = fault_boxes if fault_boxes is not None else DEFAULT_OPTION_A_FAULT_BOXES
+        self._explicit_fault_boxes = fault_boxes
         self.step_delay_s = step_delay_s
         self._connected = connected
-        self._input_pins = list(input_pins) if input_pins is not None else [3, 5, 6, 9]
+        self._input_pins = (
+            [int(p) for p in input_pins]
+            if input_pins is not None
+            else [parse_arduino_pin(p) for p in ALL_NANO_PINS if p != "D10"]
+        )
         self._output_pin = int(output_pin)
-        self.last_pwm: list[int] = [0, 0, 0, 0]
+        self.last_pwm: list[int] = [0] * len(self._input_pins)
         self.last_output_active: bool = False
         self.history: list[tuple[int, list[int], int]] = []
         self._lock = threading.Lock()
@@ -471,13 +632,24 @@ class MockNanoDriver(BaseNanoDriver):
         return self._connected
 
     def configure_pins(self, input_pins: Sequence[int], output_pin: int) -> None:
-        if len(input_pins) != 4:
-            raise ValueError(f"Expected 4 input pins, got {len(input_pins)}")
+        if not (MIN_INPUT_PINS <= len(input_pins) <= MAX_INPUT_PINS):
+            raise ValueError(
+                f"Expected {MIN_INPUT_PINS}..{MAX_INPUT_PINS} input pins, got {len(input_pins)}"
+            )
+        pins = [int(p) for p in input_pins]
+        out_pin = int(output_pin)
+        for p in [*pins, out_pin]:
+            if p not in ALLOWED_PIN_NUMBERS:
+                raise ValueError(f"Arduino GPIO {p} is not allowed")
+        if len(set([*pins, out_pin])) != len(pins) + 1:
+            raise ValueError("All configured input and output pins must be distinct")
         with self._lock:
             if not self._connected:
                 raise NanoProtocolError("Mock Nano is disconnected")
-            self._input_pins = [int(p) for p in input_pins]
-            self._output_pin = int(output_pin)
+            self._input_pins = pins
+            self._output_pin = out_pin
+            self.last_pwm = [0] * len(pins)
+            self.last_output_active = False
 
     def execute_test(
         self,
@@ -485,8 +657,10 @@ class MockNanoDriver(BaseNanoDriver):
         raw_values: Sequence[int],
         settle_ms: int,
     ) -> NanoReply:
-        if len(raw_values) != 4:
-            raise ValueError(f"Expected 4 PWM values, got {len(raw_values)}")
+        if len(raw_values) != len(self._input_pins):
+            raise ValueError(
+                f"Expected {len(self._input_pins)} PWM values, got {len(raw_values)}"
+            )
         values = [int(v) for v in raw_values]
         if self.step_delay_s > 0:
             time.sleep(self.step_delay_s)
@@ -494,10 +668,14 @@ class MockNanoDriver(BaseNanoDriver):
         with self._lock:
             if not self._connected:
                 raise NanoProtocolError("Mock Nano is disconnected")
-            failed = any(
-                all(lo <= val <= hi for val, (lo, hi) in zip(values, box))
-                for box in self.fault_boxes
-            )
+            if self._explicit_fault_boxes is not None:
+                failed = any(
+                    all(lo <= val <= hi for val, (lo, hi) in zip(values, box))
+                    for box in self._explicit_fault_boxes
+                )
+            else:
+                failed = all(DEFAULT_OPTION_A_LOW <= val <= DEFAULT_OPTION_A_HIGH for val in values)
+
             out_active = not failed
             out_working = not failed
             self.last_pwm = list(values)
@@ -518,7 +696,7 @@ class MockNanoDriver(BaseNanoDriver):
 
     def safe(self) -> None:
         with self._lock:
-            self.last_pwm = [0, 0, 0, 0]
+            self.last_pwm = [0] * len(self._input_pins)
             self.last_output_active = False
 
     def close(self) -> None:

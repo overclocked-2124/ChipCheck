@@ -1,5 +1,5 @@
-// Every number on the dashboard is derived here, from the trials alone.
-import { CHANNELS, toDuty, type ChannelKey, type Region, type Trial } from "./contract.ts";
+// Every number on the dashboard is derived here, from the trials and active input channels.
+import { CHANNELS, toDuty, type ChannelDef, type Region, type Trial } from "./contract.ts";
 
 export const REPLAYS = 3; // the website asks the backend for this many; its own default is 0
 export const EDGES = CHANNELS.length * 2;
@@ -24,7 +24,7 @@ export function wilson(k: number, n: number): [number, number] {
 }
 
 export interface Window {
-  key: ChannelKey;
+  key: string;
   low: number; // lowest and highest failing level seen on this pin, with the other pins held at the anchor
   high: number;
   lowMeasured: boolean; // a passing test one code outside brackets the edge
@@ -35,9 +35,15 @@ export interface Window {
 export const anchorOf = (trials: Trial[]) => trials.find((t) => isSearch(t) && isFail(t));
 
 /** Which pin an edge probe moves away from the anchor, or -1. */
-export function probeAxis(t: Trial, anchor: Trial | undefined) {
+export function probeAxis(
+  t: Trial,
+  anchor: Trial | undefined,
+  channels: readonly ChannelDef[] = CHANNELS,
+) {
   if (!anchor || t.phase !== "boundary") return -1;
-  const moved = CHANNELS.map((c, i) => (toDuty(t.requested[c.key]) !== toDuty(anchor.requested[c.key]) ? i : -1)).filter((i) => i >= 0);
+  const moved = channels
+    .map((c, i) => (toDuty(t.requested[c.key] ?? 0) !== toDuty(anchor.requested[c.key] ?? 0) ? i : -1))
+    .filter((i) => i >= 0);
   return moved.length === 1 ? moved[0] : -1;
 }
 
@@ -45,18 +51,34 @@ export function probeAxis(t: Trial, anchor: Trial | undefined) {
  * The failing interval of each pin through the first failure found. Once the backend reports
  * its localized region, that is the answer; until then the window is estimated from the probes.
  */
-export function windows(trials: Trial[], regions: Region[] = []): Window[] {
+export function windows(
+  trials: Trial[],
+  regions: Region[] = [],
+  channels: readonly ChannelDef[] = CHANNELS,
+): Window[] {
   if (regions.length) {
     const r = regions[0];
-    return CHANNELS.map(({ key }) => ({ key, low: r[key].low, high: r[key].high, lowMeasured: true, highMeasured: true, probed: true }));
+    return channels.map(({ key }) =>
+      r[key]
+        ? { key, low: r[key].low, high: r[key].high, lowMeasured: true, highMeasured: true, probed: true }
+        : { key, low: 0, high: 0, lowMeasured: false, highMeasured: false, probed: false },
+    );
   }
   const anchor = anchorOf(trials);
   if (!anchor) return [];
-  return CHANNELS.map(({ key }) => {
-    const line = trials.filter((t) => isJudged(t) && CHANNELS.every((o) => o.key === key || toDuty(t.requested[o.key]) === toDuty(anchor.requested[o.key])));
-    const failing = line.filter(isFail).map((t) => t.requested[key]);
+  return channels.map(({ key }) => {
+    const line = trials.filter(
+      (t) =>
+        isJudged(t) &&
+        channels.every((o) => o.key === key || toDuty(t.requested[o.key] ?? 0) === toDuty(anchor.requested[o.key] ?? 0)),
+    );
+    const failing = line.filter(isFail).map((t) => t.requested[key] ?? 0);
+    if (!failing.length) {
+      const a = anchor.requested[key] ?? 0;
+      return { key, low: a, high: a, lowMeasured: false, highMeasured: false, probed: false };
+    }
     const low = Math.min(...failing), high = Math.max(...failing);
-    const passes = new Set(line.filter((t) => !isFail(t)).map((t) => toDuty(t.requested[key])));
+    const passes = new Set(line.filter((t) => !isFail(t)).map((t) => toDuty(t.requested[key] ?? 0)));
     const lowMeasured = toDuty(low) === 0 || passes.has(toDuty(low) - 1);
     const highMeasured = toDuty(high) === 255 || passes.has(toDuty(high) + 1);
     return { key, low, high, lowMeasured, highMeasured, probed: high > low || lowMeasured || highMeasured };
@@ -64,13 +86,17 @@ export function windows(trials: Trial[], regions: Region[] = []): Window[] {
 }
 
 /** Distinct level cells visited after each search test. */
-export function coverageCurve(search: Trial[]) {
+export function coverageCurve(search: Trial[], channels: readonly ChannelDef[] = CHANNELS) {
   const seen = new Set<string>();
   const cell = (v: number) => Math.min(BINS - 1, Math.floor((toDuty(v) / 256) * BINS));
-  return search.map((t) => seen.add(CHANNELS.map((c) => cell(t.requested[c.key])).join()).size);
+  return search.map((t) => seen.add(channels.map((c) => cell(t.requested[c.key] ?? 0)).join()).size);
 }
 
-export function stats(trials: Trial[], regions: Region[] = []) {
+export function stats(
+  trials: Trial[],
+  regions: Region[] = [],
+  channels: readonly ChannelDef[] = CHANNELS,
+) {
   const search = trials.filter((t) => isSearch(t) && isJudged(t));
   const failures = search.filter(isFail);
   let found = 0;
@@ -78,8 +104,6 @@ export function stats(trials: Trial[], regions: Region[] = []) {
   const cell = (v: number) => Math.min(BINS - 1, Math.floor((toDuty(v) / 256) * BINS));
   const phases = { exploration: 0, discovery: 0, confirmation: 0, boundary: 0 };
   for (const t of trials) if (t.outcome !== null) phases[t.phase]++;
-  // Exploration tests are uniform random for both planners, so only they estimate how much of
-  // the input space fails. Search tests are steered by the planner and measure its aim instead.
   const random = search.filter((t) => t.phase === "exploration");
   const randomFails = random.filter(isFail).length;
   const steered = search.filter((t) => t.phase === "discovery");
@@ -95,11 +119,12 @@ export function stats(trials: Trial[], regions: Region[] = []) {
     firstFailure: failures[0]?.id ?? null,
     cumulative: search.map((t) => ({ id: t.id, phase: t.phase, failures: (found += isFail(t) ? 1 : 0) })),
     replays: { failed: replays.filter(isFail).length, total: replays.length },
-    covered: new Set(search.map((t) => CHANNELS.map((c) => cell(t.requested[c.key])).join())).size,
-    cells: BINS ** CHANNELS.length,
+    covered: new Set(search.map((t) => channels.map((c) => cell(t.requested[c.key] ?? 0)).join())).size,
+    cells: BINS ** channels.length,
+    edgesTotal: channels.length * 2,
     phases,
     discarded: trials.filter((t) => t.outcome !== null && !isJudged(t)).length,
-    windows: windows(trials, regions),
+    windows: windows(trials, regions, channels),
     final: regions.length > 0,
   };
 }

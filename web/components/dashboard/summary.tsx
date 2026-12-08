@@ -1,33 +1,47 @@
 import { RiCheckLine } from "@remixicon/react";
-import type { Campaign, Phase, Trial } from "@/lib/contract";
+import type { Campaign, ChannelDef, NanoPin, Phase, Trial } from "@/lib/contract";
 import { Gauge, gaugeClasses } from "@mui/x-charts/Gauge";
 import { SparkLineChart } from "@mui/x-charts/SparkLineChart";
 import { C } from "@/components/charts/chart-theme";
-import { EDGES, MIN_RANDOM, REPLAYS, coverageCurve, isFail, isJudged, isSearch, stats } from "@/lib/stats";
+import { MIN_RANDOM, REPLAYS, coverageCurve, isFail, isJudged, isSearch, stats } from "@/lib/stats";
 import { cx } from "@/utils/cx";
 
 export const PHASES: [Phase, string][] = [["exploration", "Explore"], ["discovery", "Search"], ["confirmation", "Replay failure"], ["boundary", "Find edges"]];
 const percent = (v: number) => `${Math.round(v * 100)}%`;
 
-export function Summary({ trials, campaign, animate }: { trials: Trial[]; campaign: Campaign | null; animate: boolean }) {
-  const s = stats(trials, campaign?.regions);
+export function Summary({
+  trials,
+  campaign,
+  channels,
+  outputPin,
+  animate,
+}: {
+  trials: Trial[];
+  campaign: Campaign | null;
+  channels: readonly ChannelDef[];
+  outputPin: NanoPin;
+  animate: boolean;
+}) {
+  const s = stats(trials, campaign?.regions, channels);
   const replaySlots = campaign?.replays ?? REPLAYS;
   const search = trials.filter((t) => isSearch(t) && isJudged(t));
   const buckets = Array.from({ length: Math.ceil(search.length / 10) }, (_, i) => search.slice(i * 10, i * 10 + 10).filter(isFail).length);
-  const coverage = coverageCurve(search);
+  const coverage = coverageCurve(search, channels);
   const running = campaign?.status === "running" || campaign?.status === "stopping";
   const current = trials.at(-1)?.phase;
   const edges = s.windows.reduce((n, w) => n + Number(w.lowMeasured) + Number(w.highMeasured), 0);
+  const edgesTotal = s.edgesTotal;
   const failed = s.failures > 0;
 
   const headline = !trials.length ? "Ready to test"
     : !failed ? (campaign?.status === "completed" ? "No failure found" : "No failure yet")
-    : edges === EDGES ? "Fault region measured"
-    : `Output LED fails: first seen at test ${s.firstFailure}`;
-  const detail = !trials.length ? "Start a campaign to look for LED levels that turn the output LED off."
+    : edges === edgesTotal ? "Fault region measured"
+    : `Testing pin ${outputPin} fails: first seen at test ${s.firstFailure}`;
+  const detail = !trials.length
+    ? `Start a campaign to look for input levels across ${channels.length} pins that turn testing pin ${outputPin} off.`
     : !failed ? `${s.search} search tests so far. This does not prove there is no fault.`
-    : edges === EDGES ? (s.final ? "The failing range of every LED is final." : "Each pin has a passing test just outside both ends of its failing range.")
-    : `${edges} of ${EDGES} range edges measured so far.`;
+    : edges === edgesTotal ? (s.final ? `The failing range of all ${channels.length} input pins is final.` : "Each pin has a passing test just outside both ends of its failing range.")
+    : `${edges} of ${edgesTotal} range edges measured so far.`;
 
   return (
     <section aria-label="Result" className={cx("overflow-hidden rounded-3xl border bg-background-primary-default transition-colors duration-700", failed ? "border-text-error-primary" : "border-border-button-default")}>
@@ -81,19 +95,23 @@ export function Summary({ trials, campaign, animate }: { trials: Trial[]; campai
           label="Failure reproduced"
           value={s.replays.total ? `${s.replays.failed}/${s.replays.total}` : replaySlots ? `0/${replaySlots}` : "Off"}
           note={s.replays.total ? "Same levels, run again" : !replaySlots ? "This run was started without replays" : failed ? "Replays run next" : `The first failure is replayed ${replaySlots} times`}
-          chart={<Segments total={replaySlots} on={s.replays.failed} seen={s.replays.total} />}
+          chart={<Segments total={Math.max(1, replaySlots)} on={s.replays.failed} seen={s.replays.total} />}
         />
         <Stat
           label="Range edges measured"
-          value={`${edges}/${EDGES}`}
-          note={failed ? "Low and high edge of each LED, bracketed by a pass" : "Edge probes start after the replays"}
-          chart={<Segments total={EDGES} on={edges} seen={EDGES} />}
+          value={`${edges}/${edgesTotal}`}
+          note={failed ? `Low and high edge of all ${channels.length} pins, bracketed by a pass` : "Edge probes start after the replays"}
+          chart={
+            <span className="flex h-2 w-28 overflow-hidden rounded-full bg-background-secondary-default">
+              <span className="h-full rounded-full bg-text-error-primary transition-[width] duration-500" style={{ width: `${edgesTotal ? (edges / edgesTotal) * 100 : 0}%` }} />
+            </span>
+          }
         />
       </dl>
       {s.search >= MIN_RANDOM && coverage.length > 1 && (
         <p className="flex items-center gap-3 border-t border-border-table px-5 py-3 text-caption-1-medium text-text-secondary">
           <SparkLineChart data={coverage} width={90} height={24} area curve="monotoneX" color={C.accent} skipAnimation={!animate} />
-          Input space covered: {s.covered} of {s.cells} level combinations (4 bands per LED)
+          Input space explored: {s.covered} distinct combinations across {channels.length} pins (4 bands per pin)
         </p>
       )}
     </section>

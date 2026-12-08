@@ -2,16 +2,23 @@
 
 import { LineChart } from "@mui/x-charts/LineChart";
 import { ChartsReferenceLine } from "@mui/x-charts/ChartsReferenceLine";
-import type { Trial } from "@/lib/contract";
+import type { ChannelDef, Trial } from "@/lib/contract";
 import { MIN_RANDOM, stats } from "@/lib/stats";
 import { C, chartSx } from "@/components/charts/chart-theme";
 import { Panel } from "./panel";
 
-// Failures found so far against the pace random testing would give. A planner that aims well
-// pulls above the dashed line once exploration ends.
-export function Pace({ trials, budget, animate }: { trials: Trial[]; budget: number; animate: boolean }) {
-  const s = stats(trials);
-  // With single-region search there are only a handful of search tests; the pace says nothing then.
+export function Pace({
+  trials,
+  channels,
+  budget,
+  animate,
+}: {
+  trials: Trial[];
+  channels: readonly ChannelDef[];
+  budget: number;
+  animate: boolean;
+}) {
+  const s = stats(trials, [], channels);
   if (s.search < MIN_RANDOM) return null;
   const ids = s.cumulative.map((p) => p.id);
   const pace = s.rate === null ? [] : s.cumulative.map((_, i) => +(s.rate! * (i + 1)).toFixed(2));
@@ -41,7 +48,7 @@ export function Pace({ trials, budget, animate }: { trials: Trial[]; budget: num
         </LineChart>
       )}
       <p className="text-caption-1-medium text-text-secondary">
-        Random pace is the failure share of the {s.random} random exploration tests times the tests run. In this simulation every test is random, so the two lines track each other.
+        Random pace is the failure share of the {s.random} random exploration tests times the tests run.
       </p>
     </Panel>
   );

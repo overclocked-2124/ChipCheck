@@ -37,6 +37,10 @@
 .bench .bb-text text { fill:#8a897f; font-family:var(--anatomy-mono) }
 .bench .trace { fill:none; stroke:#2c9c61; stroke-width:.7px }
 .bench .gold-pad { fill:#e2b955 } .bench .drill { fill:#0c1210 } .bench .pin1 { fill:#9aa1a9 }
+.bench .pin-led { fill:#4d90ff; transition:opacity .25s }
+.bench .pin-led[data-role="output"] { fill:#ffffff }
+.bench .pin-led-ring { fill:none; stroke:#ffffffcc; stroke-width:1.4px }
+.bench .pin-muted { fill:#6b7280; opacity:.55 }
 .bench .smd { fill:#2b2f33 } .bench .smd.tan { fill:#c3a574 }
 .bench .stamp { fill:none; stroke:#8d959c; stroke-width:.8px }
 .bench .led-act { fill:#f2b23c } .bench .led-link { fill:#46d983 } .bench .led-pwr { fill:#ff5b4d }

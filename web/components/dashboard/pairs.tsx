@@ -6,82 +6,120 @@ import { Heatmap } from "@mui/x-charts-pro/Heatmap";
 import { useDrawingArea, useXScale, useYScale } from "@mui/x-charts/hooks";
 import type { ScatterItemIdentifier } from "@mui/x-charts/models";
 import { SegmentedControl, SegmentedControlItem } from "@/components/base/segmented-control/segmented-control";
-import { CHANNELS, V_MAX, toDuty, type Region, type Trial } from "@/lib/contract";
+import { V_MAX, toDuty, type ChannelDef, type Region, type Trial } from "@/lib/contract";
 import { isFail, isJudged, windows, type Window } from "@/lib/stats";
 import { C, chartSx, useDark } from "@/components/charts/chart-theme";
 import { Panel } from "./panel";
 
-// Every pair of the four LEDs: 6 small plots that together show the 4D failing box.
-const PAIRS = CHANNELS.flatMap((_, a) => CHANNELS.map((_, b) => [a, b] as const).filter(([, b]) => b > a));
 const BANDS = 8;
 const band = (v: number) => Math.min(BANDS - 1, Math.floor((toDuty(v) / 256) * BANDS));
 const bandLabels = Array.from({ length: BANDS }, (_, i) => `${((i / BANDS) * V_MAX).toFixed(1)}`);
 
-export function Pairs({ trials, regions, selected, onSelect, animate }: { trials: Trial[]; regions: Region[]; selected: Trial | undefined; onSelect: (id: number) => void; animate: boolean }) {
+export function Pairs({
+  trials,
+  regions,
+  channels,
+  selected,
+  onSelect,
+  animate,
+}: {
+  trials: Trial[];
+  regions: Region[];
+  channels: readonly ChannelDef[];
+  selected: Trial | undefined;
+  onSelect: (id: number) => void;
+  animate: boolean;
+}) {
   const [mode, setMode] = useState<"points" | "density">("points");
+  const [xPin, setXPin] = useState<string>(() => channels[0]?.key ?? "");
+  const [yPin, setYPin] = useState<string>(() => channels[1]?.key ?? channels[0]?.key ?? "");
+
+  const xIdx = Math.max(0, channels.findIndex((c) => c.key === xPin));
+  const rawYIdx = channels.findIndex((c) => c.key === yPin);
+  const yIdx = rawYIdx >= 0 && rawYIdx !== xIdx ? rawYIdx : (xIdx + 1) % channels.length;
+
+  const xCh = channels[xIdx];
+  const yCh = channels[yIdx];
   const judged = trials.filter(isJudged);
-  const found = windows(trials, regions);
+  const found = windows(trials, regions, channels);
+  const box = found[xIdx]?.probed && found[yIdx]?.probed ? ([found[xIdx], found[yIdx]] as const) : null;
 
   return (
     <Panel
-      title="LED against LED"
+      title="Pin against pin"
       action={
-        <SegmentedControl aria-label="View" selectedKeys={[mode]} onSelectionChange={(k) => setMode([...k][0] as "points" | "density")}>
-          <SegmentedControlItem id="points">Points</SegmentedControlItem>
-          <SegmentedControlItem id="density">Heatmap</SegmentedControlItem>
-        </SegmentedControl>
+        <div className="flex flex-wrap items-center gap-2">
+          <label className="flex items-center gap-1.5 text-caption-1-medium text-text-secondary">
+            X
+            <select
+              aria-label="X axis pin"
+              value={xCh.key}
+              onChange={(e) => setXPin(e.target.value)}
+              className="h-8 rounded-lg border border-border-button-default bg-background-primary-default px-2 font-mono text-caption-1-medium text-text-primary outline-none focus:border-accent-500"
+            >
+              {channels.map((c) => <option key={c.key} value={c.key}>{c.pin}</option>)}
+            </select>
+          </label>
+          <label className="flex items-center gap-1.5 text-caption-1-medium text-text-secondary">
+            Y
+            <select
+              aria-label="Y axis pin"
+              value={yCh.key}
+              onChange={(e) => setYPin(e.target.value)}
+              className="h-8 rounded-lg border border-border-button-default bg-background-primary-default px-2 font-mono text-caption-1-medium text-text-primary outline-none focus:border-accent-500"
+            >
+              {channels.map((c) => <option key={c.key} value={c.key}>{c.pin}</option>)}
+            </select>
+          </label>
+          <SegmentedControl aria-label="View" selectedKeys={[mode]} onSelectionChange={(k) => setMode([...k][0] as "points" | "density")}>
+            <SegmentedControlItem id="points">Points</SegmentedControlItem>
+            <SegmentedControlItem id="density">Heatmap</SegmentedControlItem>
+          </SegmentedControl>
+        </div>
       }
     >
-      <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-3">
-        {PAIRS.map(([a, b]) => {
-          const box = found[a]?.probed && found[b]?.probed ? [found[a], found[b]] as const : null;
-          return (
-            <figure key={`${a}${b}`} className="flex min-w-0 flex-col gap-1">
-              <figcaption className="flex items-center gap-1.5 text-caption-1-medium text-text-secondary">
-                <span aria-hidden className="size-2 rounded-full" style={{ background: CHANNELS[a].color }} />{CHANNELS[a].name}
-                <span>×</span>
-                <span aria-hidden className="size-2 rounded-full" style={{ background: CHANNELS[b].color }} />{CHANNELS[b].name}
-              </figcaption>
-              {mode === "points"
-                ? <PairScatter a={a} b={b} judged={judged} box={box} selected={selected} onSelect={onSelect} animate={animate} />
-                : <PairHeat a={a} b={b} judged={judged} />}
-            </figure>
-          );
-        })}
-      </div>
+      <figure className="flex min-w-0 flex-col gap-1">
+        <figcaption className="flex items-center gap-1.5 font-mono text-caption-1-medium text-text-secondary">
+          <span aria-hidden className="size-2 rounded-full" style={{ background: xCh.color }} />{xCh.pin}
+          <span>×</span>
+          <span aria-hidden className="size-2 rounded-full" style={{ background: yCh.color }} />{yCh.pin}
+        </figcaption>
+        {mode === "points"
+          ? <PairScatter x={xCh} y={yCh} judged={judged} box={box} selected={selected} onSelect={onSelect} animate={animate} />
+          : <PairHeat x={xCh} y={yCh} judged={judged} />}
+      </figure>
       <p className="text-caption-1-medium text-text-secondary">
         {mode === "points"
-          ? "Grey dots passed, red failed, small dots are edge probes. Click a dot to replay it. The dashed box is the failing range of both LEDs."
-          : `Each LED split into ${BANDS} bands. Colour is the share of tests in the cell that failed; blank cells were never tested.`}
+          ? `Showing ${xCh.pin} vs ${yCh.pin} out of ${channels.length} active inputs. Grey dots passed, red failed, small dots are edge probes. Click a dot to replay it.`
+          : `Each pin split into ${BANDS} bands. Colour is the share of tests in the cell that failed; blank cells were never tested.`}
       </p>
     </Panel>
   );
 }
 
-function PairScatter({ a, b, judged, box, selected, onSelect, animate }: {
-  a: number; b: number; judged: Trial[]; box: readonly [Window, Window] | null; selected: Trial | undefined; onSelect: (id: number) => void; animate: boolean;
+function PairScatter({ x, y, judged, box, selected, onSelect, animate }: {
+  x: ChannelDef; y: ChannelDef; judged: Trial[]; box: readonly [Window, Window] | null; selected: Trial | undefined; onSelect: (id: number) => void; animate: boolean;
 }) {
-  const x = CHANNELS[a], y = CHANNELS[b];
   const groups = {
     probe: judged.filter((t) => t.phase === "boundary"),
     pass: judged.filter((t) => t.phase !== "boundary" && !isFail(t)),
     fail: judged.filter((t) => t.phase !== "boundary" && isFail(t)),
   };
-  const point = (t: Trial) => ({ id: t.id, x: +t.requested[x.key].toFixed(3), y: +t.requested[y.key].toFixed(3) });
+  const point = (t: Trial) => ({ id: t.id, x: +(t.requested[x.key] ?? 0).toFixed(3), y: +(t.requested[y.key] ?? 0).toFixed(3) });
   const fmt = (v: { id?: string | number; x: number; y: number } | null) => (v ? `Test ${v.id}: ${v.x} V, ${v.y} V` : "");
   return (
     <ScatterChart
-      height={220}
+      height={280}
       skipAnimation={!animate}
       hideLegend
-      margin={{ left: 0, right: 8, top: 6, bottom: 0 }}
-      xAxis={[{ min: 0, max: V_MAX, tickNumber: 4, height: 24 }]}
-      yAxis={[{ min: 0, max: V_MAX, tickNumber: 4, width: 32 }]}
+      margin={{ left: 0, right: 12, top: 8, bottom: 0 }}
+      xAxis={[{ min: 0, max: V_MAX, tickNumber: 5, label: `${x.pin} (V)`, height: 36 }]}
+      yAxis={[{ min: 0, max: V_MAX, tickNumber: 5, label: `${y.pin} (V)`, width: 44 }]}
       grid={{ horizontal: true, vertical: true }}
       series={[
-        { id: "probe", label: "Edge probe", data: groups.probe.map(point), color: C.probe, markerSize: 1.6, valueFormatter: fmt },
-        { id: "pass", label: "Pass", data: groups.pass.map(point), color: C.pass, markerSize: 3.5, valueFormatter: fmt },
-        { id: "fail", label: "Failure", data: groups.fail.map(point), color: C.fail, markerSize: 5, valueFormatter: fmt },
+        { id: "probe", label: "Edge probe", data: groups.probe.map(point), color: C.probe, markerSize: 2.0, valueFormatter: fmt },
+        { id: "pass", label: "Pass", data: groups.pass.map(point), color: C.pass, markerSize: 3.8, valueFormatter: fmt },
+        { id: "fail", label: "Failure", data: groups.fail.map(point), color: C.fail, markerSize: 5.5, valueFormatter: fmt },
       ]}
       onItemClick={(_: unknown, item: ScatterItemIdentifier) => {
         const hit = groups[item.seriesId as keyof typeof groups]?.[item.dataIndex];
@@ -90,16 +128,16 @@ function PairScatter({ a, b, judged, box, selected, onSelect, animate }: {
       sx={chartSx}
     >
       {box && <FailBox x={box[0]} y={box[1]} />}
-      {selected && <Crosshair vx={selected.requested[x.key]} vy={selected.requested[y.key]} />}
+      {selected && <Crosshair vx={selected.requested[x.key] ?? 0} vy={selected.requested[y.key] ?? 0} />}
     </ScatterChart>
   );
 }
 
-function PairHeat({ a, b, judged }: { a: number; b: number; judged: Trial[] }) {
+function PairHeat({ x, y, judged }: { x: ChannelDef; y: ChannelDef; judged: Trial[] }) {
   const dark = useDark();
   const cells = new Map<string, { n: number; f: number }>();
   for (const t of judged) {
-    const k = `${band(t.requested[CHANNELS[a].key])},${band(t.requested[CHANNELS[b].key])}`;
+    const k = `${band(t.requested[x.key] ?? 0)},${band(t.requested[y.key] ?? 0)}`;
     const c = cells.get(k) ?? { n: 0, f: 0 };
     c.n++;
     if (isFail(t)) c.f++;
@@ -108,11 +146,11 @@ function PairHeat({ a, b, judged }: { a: number; b: number; judged: Trial[] }) {
   const data = [...cells].map(([k, c]) => { const [i, j] = k.split(",").map(Number); return [i, j, +(c.f / c.n).toFixed(2)] as [number, number, number]; });
   return (
     <Heatmap
-      height={220}
-      margin={{ left: 0, right: 4, top: 4, bottom: 0 }}
+      height={280}
+      margin={{ left: 0, right: 8, top: 8, bottom: 0 }}
       hideLegend
-      xAxis={[{ data: bandLabels, height: 24, tickLabelInterval: (_: unknown, i: number) => i % 2 === 0 }]}
-      yAxis={[{ data: bandLabels, reverse: true, width: 32, tickLabelInterval: (_: unknown, i: number) => i % 2 === 0 }]}
+      xAxis={[{ data: bandLabels, height: 28, tickLabelInterval: (_: unknown, i: number) => i % 2 === 0 }]}
+      yAxis={[{ data: bandLabels, reverse: true, width: 38, tickLabelInterval: (_: unknown, i: number) => i % 2 === 0 }]}
       series={[{ data, highlightScope: { highlight: "item", fade: "global" }, valueFormatter: (v) => (v === null ? "" : `${Math.round(Number(v) * 100)}% failed`) }]}
       zAxis={[{ min: 0, max: 1, colorMap: { type: "continuous", min: 0, max: 1, color: dark ? ["#20302a", "#f87171"] : ["#e8f3ec", "#dc2626"] } }]}
       sx={{ ...chartSx, "& .MuiHeatmap-cell": { rx: 3 } }}
