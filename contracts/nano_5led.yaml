@@ -1,0 +1,110 @@
+# ChipCheck Experiment Contract — Arduino Nano 5-LED Interaction Fault Test
+#
+# Tests an interaction fault across 4 input LEDs (0-3.3 V PWM-average
+# equivalent) while observing a 5th output LED on a configurable Nano pin.
+# Certain voltage combinations on the 4 dependent LEDs cause the output LED
+# to fail (Option A fault injection inside the Arduino Nano firmware).
+#
+# Physical pin numbers are owned by the Raspberry Pi (raspberry_code/bench_config.json)
+# and forwarded to the Nano over USB serial (/dev/ttyUSB0), so rewiring any of
+# the 5 LEDs never requires editing this contract or the laptop backend.
+
+contract_id: "nano_5led_v1"
+version: "1.0"
+name: "Arduino Nano 5-LED Interaction Fault Test"
+description: >
+  Discovers the 4D voltage interaction region across 4 dependent LEDs
+  (led1..led4, 0-3.3 V PWM-average equivalent) that causes the 5th output LED
+  to fail on an Arduino Nano wired to a Raspberry Pi over USB serial.
+
+# ---------------------------------------------------------------------------
+# Parameters — the 4 dependent input LED channels
+# ---------------------------------------------------------------------------
+parameters:
+  - name: led1
+    type: continuous
+    low: 0.0
+    high: 3.3
+    step: 0.012941176470588235
+    default: 1.6564705882352942
+    description: "Dependent LED 1 level (0-3.3 V PWM-average equivalent)"
+
+  - name: led2
+    type: continuous
+    low: 0.0
+    high: 3.3
+    step: 0.012941176470588235
+    default: 1.6564705882352942
+    description: "Dependent LED 2 level (0-3.3 V PWM-average equivalent)"
+
+  - name: led3
+    type: continuous
+    low: 0.0
+    high: 3.3
+    step: 0.012941176470588235
+    default: 1.6564705882352942
+    description: "Dependent LED 3 level (0-3.3 V PWM-average equivalent)"
+
+  - name: led4
+    type: continuous
+    low: 0.0
+    high: 3.3
+    step: 0.012941176470588235
+    default: 1.6564705882352942
+    description: "Dependent LED 4 level (0-3.3 V PWM-average equivalent)"
+
+# ---------------------------------------------------------------------------
+# Cross-parameter constraints
+# ---------------------------------------------------------------------------
+constraints: []
+
+# ---------------------------------------------------------------------------
+# Required measurements
+# ---------------------------------------------------------------------------
+required_measurements:
+  - output_working
+
+# ---------------------------------------------------------------------------
+# Functional requirements
+# ---------------------------------------------------------------------------
+requirements:
+  - name: output_functional
+    metric: output_working
+    operator: ">="
+    threshold: 1
+    description: "Output LED must be functioning correctly (1 = working, 0 = failed)"
+    is_primary: true
+
+# ---------------------------------------------------------------------------
+# Safety limits
+# ---------------------------------------------------------------------------
+safety_limits:
+  - parameter: led1
+    min_value: 0.0
+    max_value: 3.3
+    description: "LED 1 voltage in safe 0-3.3 V range"
+
+  - parameter: led2
+    min_value: 0.0
+    max_value: 3.3
+    description: "LED 2 voltage in safe 0-3.3 V range"
+
+  - parameter: led3
+    min_value: 0.0
+    max_value: 3.3
+    description: "LED 3 voltage in safe 0-3.3 V range"
+
+  - parameter: led4
+    min_value: 0.0
+    max_value: 3.3
+    description: "LED 4 voltage in safe 0-3.3 V range"
+
+# ---------------------------------------------------------------------------
+# Budget and stopping conditions
+# ---------------------------------------------------------------------------
+budget: 200
+
+stopping_conditions:
+  max_confirmed_failures: 3
+  max_consecutive_passes: 100
+  safety_abort: true

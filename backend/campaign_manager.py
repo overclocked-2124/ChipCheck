@@ -1,0 +1,532 @@
+"""Campaign orchestration manager running ChipCheck's exact algorithm in FastAPI."""
+
+from __future__ import annotations
+
+import logging
+import threading
+import uuid
+from dataclasses import dataclass, field
+from datetime import datetime, timezone
+from typing import Any, Callable, Optional
+
+import httpx
+
+from backend.config import BackendSettings
+from backend.schemas import ManualTestRequest, StartCampaignRequest
+from chipcheck.campaign import CampaignResult, run_campaign
+from chipcheck.contract import load_contract, validate_contract
+from chipcheck.contract.safety import validate_configuration
+from chipcheck.executor import ExperimentExecutor
+from chipcheck.executor.raspi_http_executor import RaspiHttpExecutor
+from chipcheck.models import (
+    ExecutionResult,
+    ExecutionStatus,
+    ExperimentConfig,
+    ExperimentContract,
+    OracleOutcome,
+)
+from chipcheck.oracle import evaluate
+
+logger = logging.getLogger(__name__)
+
+
+def _utc_now_iso() -> str:
+    return datetime.now(timezone.utc).isoformat().replace("+00:00", "Z")
+
+
+def _serialize_localized_regions(
+    regions: list[dict[str, tuple[float, float]]],
+    contract: ExperimentContract,
+) -> list[dict[str, Any]]:
+    serialized: list[dict[str, Any]] = []
+    for region in regions:
+        entry: dict[str, Any] = {}
+        for param_name, (low, high) in region.items():
+            pdef = contract.get_parameter(param_name)
+            if pdef is not None and pdef.step and pdef.low is not None:
+                low_code = int(round((low - pdef.low) / pdef.step))
+                high_code = int(round((high - pdef.low) / pdef.step))
+                pwm_codes = [low_code, high_code]
+            else:
+                pwm_codes = None
+            entry[param_name] = {
+                "low": float(low),
+                "high": float(high),
+                "pwm_codes": pwm_codes,
+            }
+        serialized.append(entry)
+    return serialized
+
+
+def _synthesize_channels(
+    contract: ExperimentContract,
+    config: ExperimentConfig,
+    exec_result: ExecutionResult,
+    verdict_outcome: OracleOutcome,
+) -> list[dict[str, Any]]:
+    channels: list[dict[str, Any]] = []
+    for pdef in contract.parameters:
+        if pdef.name not in config.parameters:
+            continue
+        val = float(config.parameters[pdef.name])
+        span = (pdef.high - pdef.low) if (pdef.high is not None and pdef.low is not None and pdef.high > pdef.low) else 3.3
+        low = pdef.low if pdef.low is not None else 0.0
+        norm = round(min(max((val - low) / span, 0.0), 1.0), 4)
+        raw = int(round(norm * 255))
+        channels.append({
+            "name": pdef.name,
+            "role": "input",
+            "kind": "led",
+            "pin": pdef.name,
+            "mode": "pwm",
+            "value": val,
+            "unit": "V",
+            "raw": raw,
+            "normalized": norm,
+            "active": raw > 0,
+            "working": True,
+        })
+    passed = verdict_outcome == OracleOutcome.PASS
+    for metric in contract.required_measurements:
+        val = exec_result.results.get(metric)
+        is_on = bool(val == 1) if isinstance(val, (int, float)) else passed
+        channels.append({
+            "name": metric,
+            "role": "output",
+            "kind": "led",
+            "pin": metric,
+            "mode": "digital",
+            "value": 1 if is_on else 0,
+            "unit": "bool",
+            "raw": 1 if is_on else 0,
+            "normalized": 1.0 if is_on else 0.0,
+            "active": is_on,
+            "working": passed,
+        })
+    return channels
+
+
+class _LocalMockNano5LedExecutor(ExperimentExecutor):
+    """In-process simulator executor for nano_5led contracts when mode='simulator'."""
+
+    def __init__(self, contract: ExperimentContract):
+        from raspberry_code.nano_driver import MockNanoDriver
+
+        self._contract = contract
+        self._driver = MockNanoDriver(connected=True)
+        self.last_pi_item: Optional[dict[str, Any]] = None
+
+    def get_name(self) -> str:
+        return "LocalMockNano5LedExecutor"
+
+    def execute(self, config: ExperimentConfig) -> ExecutionResult:
+        raw_vals = []
+        for pdef in self._contract.parameters:
+            val = float(config.parameters[pdef.name])
+            step = pdef.step or (3.3 / 255)
+            low = pdef.low if pdef.low is not None else 0.0
+            raw_vals.append(int(round((val - low) / step)))
+        reply = self._driver.execute_test(config.experiment_id, raw_vals, settle_ms=0)
+        return ExecutionResult(
+            experiment_id=config.experiment_id,
+            status=ExecutionStatus.COMPLETED,
+            results={
+                "output_working": 1 if reply.output_working else 0,
+                **{k: float(v) for k, v in config.parameters.items()},
+            },
+        )
+
+
+@dataclass
+class ManagedCampaign:
+    campaign_id: str
+    contract_id: str
+    contract_path: str
+    contract: ExperimentContract
+    planner: str
+    mode: str
+    pi_url: str
+    budget: int
+    seed: int
+    single_region: bool
+    localize_pin_ranges: bool
+    confirmation_replays: int
+    status: str = "running"
+    created_at: str = field(default_factory=_utc_now_iso)
+    completed_at: Optional[str] = None
+    stop_event: threading.Event = field(default_factory=threading.Event)
+    experiments: list[dict[str, Any]] = field(default_factory=list)
+    live_state: Optional[dict[str, Any]] = None
+    summary_data: dict[str, Any] = field(default_factory=dict)
+    localized_regions: list[dict[str, Any]] = field(default_factory=list)
+    error: Optional[str] = None
+
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            "campaign_id": self.campaign_id,
+            "contract_id": self.contract_id,
+            "contract_path": self.contract_path,
+            "planner": self.planner,
+            "mode": self.mode,
+            "budget": self.budget,
+            "seed": self.seed,
+            "single_region": self.single_region,
+            "localize_pin_ranges": self.localize_pin_ranges,
+            "confirmation_replays": self.confirmation_replays,
+            "status": self.status,
+            "created_at": self.created_at,
+            "completed_at": self.completed_at,
+            "experiments_executed": self.summary_data.get("experiments_executed", len(self.experiments)),
+            "valid_observations": self.summary_data.get("valid_observations", 0),
+            "invalid_attempts": self.summary_data.get("invalid_attempts", 0),
+            "rejected_proposals": self.summary_data.get("rejected_proposals", 0),
+            "first_failure_trial": self.summary_data.get("first_failure_trial"),
+            "experiments_to_first_failure": self.summary_data.get("experiments_to_first_failure"),
+            "confirmed_failures": self.summary_data.get("confirmed_failures", 0),
+            "reproduction_rate": self.summary_data.get("reproduction_rate"),
+            "boundary_experiments": self.summary_data.get("boundary_experiments", 0),
+            "discovery_failures": self.summary_data.get("discovery_failures", []),
+            "confirmation_results": self.summary_data.get("confirmation_results", []),
+            "localized_regions": self.localized_regions,
+            "error": self.error,
+        }
+
+
+class CampaignManager:
+    """Thread-safe lifecycle manager for active and completed ChipCheck campaigns."""
+
+    def __init__(
+        self,
+        settings: BackendSettings,
+        pi_http_client_factory: Optional[Callable[[str], httpx.Client]] = None,
+    ):
+        self.settings = settings
+        self.pi_http_client_factory = pi_http_client_factory
+        self._lock = threading.Lock()
+        self._campaigns: dict[str, ManagedCampaign] = {}
+        self._active_campaign_id: Optional[str] = None
+        self._latest_live_state: Optional[dict[str, Any]] = None
+        self._manual_counter = 1
+        self._manual_campaign_id = f"manual_{uuid.uuid4().hex[:8]}"
+
+    def _build_http_client(self, pi_url: str) -> Optional[httpx.Client]:
+        if self.pi_http_client_factory is not None:
+            return self.pi_http_client_factory(pi_url)
+        return None
+
+    def query_pi_status(self, pi_url: Optional[str] = None) -> dict[str, Any]:
+        target_url = (pi_url or self.settings.pi_url).rstrip("/")
+        client = self._build_http_client(target_url)
+        executor = RaspiHttpExecutor(
+            base_url=target_url,
+            campaign_id="status_probe",
+            token=self.settings.pi_token,
+            timeout_s=min(self.settings.request_timeout_s, 5.0),
+            http_client=client,
+        )
+        try:
+            data = executor.get_pi_status()
+            return {"reachable": True, **data}
+        except Exception as exc:
+            return {
+                "reachable": False,
+                "device_connected": False,
+                "bench_config": None,
+                "live_state": None,
+                "error": str(exc),
+            }
+        finally:
+            executor.close()
+
+    def start_campaign(self, req: StartCampaignRequest) -> ManagedCampaign:
+        contract_file = self.settings.resolve_contract_path(req.contract_path)
+        if not contract_file.exists():
+            raise FileNotFoundError(f"Contract not found: {req.contract_path}")
+
+        contract = load_contract(contract_file)
+        errors = validate_contract(contract)
+        if errors:
+            raise ValueError(f"Invalid contract: {'; '.join(errors)}")
+
+        target_pi_url = (req.pi_url or self.settings.pi_url).rstrip("/")
+        campaign_id = f"{req.planner}_{contract.contract_id}_s{req.seed}_{uuid.uuid4().hex[:8]}"
+
+        with self._lock:
+            if req.mode == "pi" and self._active_campaign_id is not None:
+                active = self._campaigns.get(self._active_campaign_id)
+                if active is not None and active.status == "running":
+                    raise RuntimeError(
+                        f"Campaign '{self._active_campaign_id}' is already running against the Pi"
+                    )
+
+            managed = ManagedCampaign(
+                campaign_id=campaign_id,
+                contract_id=contract.contract_id,
+                contract_path=str(req.contract_path),
+                contract=contract,
+                planner=req.planner,
+                mode=req.mode,
+                pi_url=target_pi_url,
+                budget=req.budget,
+                seed=req.seed,
+                single_region=req.single_region,
+                localize_pin_ranges=req.localize_pin_ranges,
+                confirmation_replays=req.confirmation_replays,
+            )
+            self._campaigns[campaign_id] = managed
+            self._active_campaign_id = campaign_id
+
+        worker = threading.Thread(
+            target=self._run_campaign_worker,
+            args=(managed, req),
+            daemon=True,
+        )
+        worker.start()
+        return managed
+
+    def _run_campaign_worker(self, managed: ManagedCampaign, req: StartCampaignRequest) -> None:
+        executor: Optional[ExperimentExecutor] = None
+        try:
+            if req.mode == "pi":
+                client = self._build_http_client(managed.pi_url)
+                executor = RaspiHttpExecutor(
+                    base_url=managed.pi_url,
+                    campaign_id=managed.campaign_id,
+                    token=self.settings.pi_token,
+                    poll_interval_s=self.settings.poll_interval_s,
+                    timeout_s=self.settings.request_timeout_s,
+                    settle_ms=req.settle_ms,
+                    http_client=client,
+                )
+            elif managed.contract_id.startswith("nano_"):
+                executor = _LocalMockNano5LedExecutor(managed.contract)
+
+            def on_experiment(event: dict[str, Any]) -> None:
+                cfg: ExperimentConfig = event["config"]
+                exec_res: ExecutionResult = event["exec_result"]
+                verdict = event["verdict"]
+                pi_item = getattr(executor, "last_pi_item", None) if executor is not None else None
+                channels = (
+                    list(pi_item["channels"])
+                    if pi_item and "channels" in pi_item
+                    else _synthesize_channels(managed.contract, cfg, exec_res, verdict.outcome)
+                )
+                passed = (
+                    pi_item.get("passed")
+                    if pi_item is not None
+                    else (verdict.outcome == OracleOutcome.PASS)
+                )
+                verdict_label = (
+                    pi_item.get("verdict")
+                    if pi_item is not None
+                    else (
+                        "PASS" if verdict.outcome == OracleOutcome.PASS
+                        else "FAIL" if verdict.outcome == OracleOutcome.DUT_FAILURE
+                        else "ERROR"
+                    )
+                )
+                completed_at = (
+                    pi_item.get("completed_at")
+                    if pi_item and pi_item.get("completed_at")
+                    else _utc_now_iso()
+                )
+                record = {
+                    "experiment_id": cfg.experiment_id,
+                    "trial_index": event["trial_index"],
+                    "phase": event["phase"],
+                    "status": exec_res.status.value,
+                    "outcome": verdict.outcome.value,
+                    "robustness": verdict.robustness,
+                    "inputs": dict(cfg.parameters),
+                    "metrics": dict(exec_res.results),
+                    "channels": channels,
+                    "passed": passed,
+                    "verdict": verdict_label,
+                    "nano_raw_reply": pi_item.get("nano_raw_reply") if pi_item else None,
+                    "duration_ms": pi_item.get("duration_ms") if pi_item else None,
+                    "completed_at": completed_at,
+                }
+                live_snapshot = (
+                    dict(executor.last_live_state)
+                    if isinstance(executor, RaspiHttpExecutor) and executor.last_live_state
+                    else {
+                        "experiment_id": cfg.experiment_id,
+                        "status": exec_res.status.value,
+                        "channels": channels,
+                        "updated_at": completed_at,
+                    }
+                )
+                with self._lock:
+                    managed.experiments.append(record)
+                    managed.live_state = live_snapshot
+                    managed.summary_data["experiments_executed"] = len(managed.experiments)
+                    if event.get("localized_regions"):
+                        managed.localized_regions = _serialize_localized_regions(
+                            event["localized_regions"], managed.contract
+                        )
+                    self._latest_live_state = live_snapshot
+
+            result: CampaignResult = run_campaign(
+                contract=managed.contract,
+                planner_type=req.planner,
+                benchmark=req.benchmark,
+                budget=req.budget,
+                seed=req.seed,
+                confirmation_replays=req.confirmation_replays,
+                output_dir=self.settings.output_dir,
+                console_only=True,
+                single_region_search=req.single_region,
+                localize_pin_ranges=req.localize_pin_ranges,
+                executor_override=executor,
+                on_experiment=on_experiment,
+                stop_event=managed.stop_event,
+                campaign_id_override=managed.campaign_id,
+            )
+
+            with self._lock:
+                managed.summary_data = {
+                    "experiments_executed": result.experiments_executed,
+                    "valid_observations": result.valid_observations,
+                    "invalid_attempts": result.invalid_attempts,
+                    "rejected_proposals": result.rejected_proposals,
+                    "first_failure_trial": result.first_failure_trial,
+                    "experiments_to_first_failure": result.experiments_to_first_failure,
+                    "confirmed_failures": result.confirmed_failures,
+                    "reproduction_rate": result.reproduction_rate,
+                    "boundary_experiments": result.boundary_experiments,
+                    "discovery_failures": result.discovery_failures,
+                    "confirmation_results": result.confirmation_results,
+                }
+                managed.localized_regions = _serialize_localized_regions(
+                    result.localized_regions, managed.contract
+                )
+                managed.status = "stopped" if result.status == "stopped" else "completed"
+                managed.completed_at = _utc_now_iso()
+                if self._active_campaign_id == managed.campaign_id:
+                    self._active_campaign_id = None
+        except Exception as exc:
+            logger.exception("Campaign %s failed", managed.campaign_id)
+            with self._lock:
+                managed.status = "failed"
+                managed.error = str(exc)
+                managed.completed_at = _utc_now_iso()
+                if self._active_campaign_id == managed.campaign_id:
+                    self._active_campaign_id = None
+        finally:
+            if executor is not None and hasattr(executor, "close"):
+                executor.close()
+
+    def list_campaigns(self) -> list[dict[str, Any]]:
+        with self._lock:
+            return [c.to_dict() for c in self._campaigns.values()]
+
+    def get_campaign(self, campaign_id: str) -> Optional[dict[str, Any]]:
+        with self._lock:
+            c = self._campaigns.get(campaign_id)
+            return c.to_dict() if c is not None else None
+
+    def stop_campaign(self, campaign_id: str) -> Optional[dict[str, Any]]:
+        with self._lock:
+            c = self._campaigns.get(campaign_id)
+            if c is None:
+                return None
+            c.stop_event.set()
+            if c.status == "running":
+                c.status = "stopping"
+            return c.to_dict()
+
+    def get_campaign_results(
+        self,
+        campaign_id: str,
+        since_id: Optional[int] = None,
+        limit: int = 500,
+    ) -> Optional[dict[str, Any]]:
+        with self._lock:
+            c = self._campaigns.get(campaign_id)
+            if c is None:
+                return None
+            filtered = [
+                dict(item)
+                for item in c.experiments
+                if since_id is None or item["experiment_id"] > since_id
+            ]
+            items = filtered[:limit] if limit > 0 else []
+            return {
+                "campaign_id": c.campaign_id,
+                "status": c.status,
+                "live_state": c.live_state,
+                "localized_regions": c.localized_regions,
+                "count": len(items),
+                "items": items,
+            }
+
+    def get_live_snapshot(self, pi_url: Optional[str] = None) -> dict[str, Any]:
+        pi_info = self.query_pi_status(pi_url)
+        with self._lock:
+            active_id = self._active_campaign_id
+            live_state = pi_info.get("live_state") or self._latest_live_state
+            return {
+                "active_campaign_id": active_id,
+                "pi_reachable": pi_info.get("reachable", False),
+                "device_connected": pi_info.get("device_connected", False),
+                "bench_config": pi_info.get("bench_config"),
+                "live_state": live_state,
+                "error": pi_info.get("error"),
+            }
+
+    def run_manual_test(self, req: ManualTestRequest) -> dict[str, Any]:
+        contract_file = self.settings.resolve_contract_path(req.contract_path)
+        if not contract_file.exists():
+            raise FileNotFoundError(f"Contract not found: {req.contract_path}")
+        contract = load_contract(contract_file)
+
+        with self._lock:
+            exp_id = self._manual_counter
+            self._manual_counter += 1
+            campaign_id = req.campaign_id or self._manual_campaign_id
+
+        config = ExperimentConfig(
+            experiment_id=exp_id,
+            command="RUN_PIN_TEST",
+            parameters=dict(req.inputs),
+        )
+        reasons = validate_configuration(config, contract)
+        if reasons:
+            raise ValueError("; ".join(reasons))
+
+        target_pi_url = (req.pi_url or self.settings.pi_url).rstrip("/")
+        client = self._build_http_client(target_pi_url)
+        executor = RaspiHttpExecutor(
+            base_url=target_pi_url,
+            campaign_id=campaign_id,
+            token=self.settings.pi_token,
+            poll_interval_s=self.settings.poll_interval_s,
+            timeout_s=self.settings.request_timeout_s,
+            settle_ms=req.settle_ms,
+            http_client=client,
+        )
+        executor.set_phase("manual")
+        try:
+            exec_res = executor.execute(config)
+            verdict = evaluate(exec_res, contract, config=config)
+            pi_item = executor.last_pi_item or {}
+            live_state = executor.last_live_state
+            if live_state:
+                with self._lock:
+                    self._latest_live_state = dict(live_state)
+            return {
+                "campaign_id": campaign_id,
+                "experiment_id": exp_id,
+                "status": exec_res.status.value,
+                "outcome": verdict.outcome.value,
+                "passed": pi_item.get("passed", verdict.outcome == OracleOutcome.PASS),
+                "verdict": pi_item.get("verdict"),
+                "inputs": dict(config.parameters),
+                "metrics": dict(exec_res.results),
+                "channels": pi_item.get("channels", []),
+                "nano_raw_reply": pi_item.get("nano_raw_reply"),
+                "duration_ms": pi_item.get("duration_ms"),
+                "live_state": live_state,
+            }
+        finally:
+            executor.close()

@@ -21,10 +21,11 @@ from __future__ import annotations
 
 import json
 import logging
+import threading
 import uuid
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Optional, Any
+from typing import Any, Callable, Optional
 
 import optuna
 from optuna.samplers import TPESampler
@@ -161,6 +162,15 @@ def _generate_initial_configs(
     return configs
 
 
+def _is_binary_pin_contract(contract: ExperimentContract) -> bool:
+    """Return True when the contract evaluates binary pin pass/fail outcomes."""
+    return (
+        contract.contract_id.startswith(("raspi_", "nano_"))
+        or "buzzer_working" in contract.required_measurements
+        or "output_working" in contract.required_measurements
+    )
+
+
 def run_campaign(
     contract: ExperimentContract,
     planner_type: str = "tpe",
@@ -176,6 +186,10 @@ def run_campaign(
     console_only: bool = False,
     single_region_search: bool = False,
     localize_pin_ranges: bool = True,
+    executor_override: Optional[ExperimentExecutor] = None,
+    on_experiment: Optional[Callable[[dict[str, Any]], None]] = None,
+    stop_event: Optional[threading.Event] = None,
+    campaign_id_override: Optional[str] = None,
 ) -> CampaignResult:
     """Run a complete ChipCheck campaign.
 
@@ -191,7 +205,7 @@ def run_campaign(
         db_path: SQLite database path.
         output_dir: Output directory for reports.
     """
-    campaign_id = f"{planner_type}_{benchmark}_s{seed}_{uuid.uuid4().hex[:8]}"
+    campaign_id = campaign_id_override or f"{planner_type}_{benchmark}_s{seed}_{uuid.uuid4().hex[:8]}"
     result = CampaignResult()
     result.campaign_id = campaign_id
     result.planner_type = planner_type
@@ -223,21 +237,26 @@ def run_campaign(
 
     # Initialize executor. Physical mode is an explicit serial transaction:
     # send one proposal, wait for its result, then request the next proposal.
-    is_raspi_contract = contract.contract_id.startswith("raspi_")
-    if hardware_port and not is_raspi_contract:
-        raise ValueError("--hardware-port is currently supported only with the Raspberry Pi contract")
-    if is_raspi_contract:
-        if hardware_port:
-            import serial
-            device = serial.Serial(hardware_port, 115200, timeout=1)
-            executor = ESP32SerialExecutor(
-                port=hardware_port, baudrate=115200,
-                timeout_seconds=35.0, serial_device=device,
-            )
-        else:
-            executor = RaspiPinSimulator(scenario=benchmark, seed=seed)
+    is_binary_pin = _is_binary_pin_contract(contract)
+    owns_executor = executor_override is None
+    if executor_override is not None:
+        executor = executor_override
     else:
-        executor = ESP32TimingSimulator(benchmark=benchmark, seed=seed)
+        is_raspi_contract = contract.contract_id.startswith("raspi_")
+        if hardware_port and not is_raspi_contract:
+            raise ValueError("--hardware-port is currently supported only with the Raspberry Pi contract")
+        if is_raspi_contract:
+            if hardware_port:
+                import serial
+                device = serial.Serial(hardware_port, 115200, timeout=1)
+                executor = ESP32SerialExecutor(
+                    port=hardware_port, baudrate=115200,
+                    timeout_seconds=35.0, serial_device=device,
+                )
+            else:
+                executor = RaspiPinSimulator(scenario=benchmark, seed=seed)
+        else:
+            executor = ESP32TimingSimulator(benchmark=benchmark, seed=seed)
 
     # Initialize planner
     study_name = f"{planner_type}_{benchmark}_s{seed}_{campaign_id}"
@@ -260,7 +279,7 @@ def run_campaign(
     # Binary pass/fail measurements have no margin to minimize, so the
     # continuous robustness boundary mapper is not meaningful for this domain.
     boundary_budget = (
-        0 if "buzzer_working" in contract.required_measurements
+        0 if is_binary_pin
         else int(budget * boundary_budget_fraction)
     )
     discovery_budget -= boundary_budget
@@ -270,6 +289,28 @@ def run_campaign(
     discovered_failures: list[tuple[ExperimentConfig, OracleVerdict]] = []
     all_verdicts: list[tuple[ExperimentConfig, OracleVerdict]] = []
 
+    def emit_event(
+        phase_name: str,
+        trial_idx: int,
+        cfg: ExperimentConfig,
+        exec_res: ExecutionResult,
+        verd: OracleVerdict,
+    ) -> None:
+        if on_experiment is not None:
+            on_experiment({
+                "campaign_id": campaign_id,
+                "experiment_id": cfg.experiment_id,
+                "phase": phase_name,
+                "trial_index": trial_idx,
+                "config": cfg,
+                "exec_result": exec_res,
+                "verdict": verd,
+                "localized_regions": list(result.localized_regions),
+            })
+
+    def is_stopped() -> bool:
+        return stop_event is not None and stop_event.is_set()
+
     # ------------------------------------------------------------------
     # Phase 1: Initial exploration
     # ------------------------------------------------------------------
@@ -277,7 +318,7 @@ def run_campaign(
     initial_configs = _generate_initial_configs(contract, exploration_count, seed, start_id=exp_id)
 
     for config in initial_configs:
-        if total_used >= discovery_budget:
+        if total_used >= discovery_budget or is_stopped():
             break
 
         # Safety validation
@@ -289,13 +330,13 @@ def run_campaign(
             continue
 
         # Execute
-        exec_result = _execute_config(executor, config, contract)
+        exec_result = _execute_config(executor, config, contract, phase="exploration")
         total_used += 1
 
         # Oracle evaluation
         verdict = evaluate(exec_result, contract, config=config)
-        if "buzzer_working" in contract.required_measurements:
-            _print_pin_iteration(config, exec_result, verdict, phase="TEST")
+        if is_binary_pin:
+            _print_pin_iteration(config, exec_result, verdict, phase="TEST", contract=contract)
 
         # Store
         storage.store_experiment(
@@ -310,6 +351,7 @@ def run_campaign(
         # Track
         _track_result(result, verdict, trial_index, config, exec_result)
         all_verdicts.append((config, verdict))
+        emit_event("exploration", trial_index, config, exec_result, verdict)
         stop_after_failure = False
         if verdict.outcome == OracleOutcome.DUT_FAILURE:
             discovered_failures.append((config, verdict))
@@ -326,7 +368,11 @@ def run_campaign(
     logger.info("=== Phase 2: Discovery (%s) ===", planner_type.upper())
     max_retries = 10  # max consecutive rejected proposals before giving up
 
-    while total_used < discovery_budget and not (single_region_search and discovered_failures):
+    while (
+        total_used < discovery_budget
+        and not (single_region_search and discovered_failures)
+        and not is_stopped()
+    ):
         config = planner.suggest(exp_id)
 
         # Safety validation
@@ -350,13 +396,13 @@ def run_campaign(
             continue
 
         # Execute
-        exec_result = _execute_config(executor, config, contract)
+        exec_result = _execute_config(executor, config, contract, phase="discovery")
         total_used += 1
 
         # Oracle evaluation
         verdict = evaluate(exec_result, contract, config=config)
-        if "buzzer_working" in contract.required_measurements:
-            _print_pin_iteration(config, exec_result, verdict, phase="TEST")
+        if is_binary_pin:
+            _print_pin_iteration(config, exec_result, verdict, phase="TEST", contract=contract)
 
         # Store
         storage.store_experiment(
@@ -371,6 +417,7 @@ def run_campaign(
         # Track
         _track_result(result, verdict, trial_index, config, exec_result)
         all_verdicts.append((config, verdict))
+        emit_event("discovery", trial_index, config, exec_result, verdict)
         stop_after_failure = False
         if verdict.outcome == OracleOutcome.DUT_FAILURE:
             discovered_failures.append((config, verdict))
@@ -386,7 +433,7 @@ def run_campaign(
     # ------------------------------------------------------------------
     # Phase 3: Failure Confirmation
     # ------------------------------------------------------------------
-    if discovered_failures:
+    if discovered_failures and not is_stopped():
         logger.info("=== Phase 3: Failure Confirmation (%d failures) ===",
                      len(discovered_failures))
         # Confirm the first discovered failure
@@ -395,7 +442,7 @@ def run_campaign(
         failure_reproduced = 0
 
         for replay_idx in range(confirmation_replays):
-            if total_used >= budget:
+            if total_used >= budget or is_stopped():
                 break
 
             replay_config = ExperimentConfig(
@@ -404,12 +451,12 @@ def run_campaign(
                 parameters=dict(fail_config.parameters),
             )
 
-            exec_result = _execute_config(executor, replay_config, contract)
+            exec_result = _execute_config(executor, replay_config, contract, phase="confirmation")
             total_used += 1
 
             verdict = evaluate(exec_result, contract, config=replay_config)
-            if "buzzer_working" in contract.required_measurements:
-                _print_pin_iteration(replay_config, exec_result, verdict, phase="REPLAY")
+            if is_binary_pin:
+                _print_pin_iteration(replay_config, exec_result, verdict, phase="REPLAY", contract=contract)
 
             storage.store_experiment(
                 campaign_id, replay_config, exec_result, verdict,
@@ -420,6 +467,7 @@ def run_campaign(
                 campaign_id, fail_config.experiment_id,
                 replay_config.experiment_id, replay_idx, verdict, exec_result,
             )
+            emit_event("confirmation", trial_index, replay_config, exec_result, verdict)
 
             confirmation_count += 1
             if verdict.outcome == OracleOutcome.DUT_FAILURE:
@@ -441,7 +489,7 @@ def run_campaign(
     # ------------------------------------------------------------------
     # Phase 4: Boundary Mapping
     # ------------------------------------------------------------------
-    if discovered_failures and total_used < budget:
+    if discovered_failures and total_used < budget and not is_stopped():
         logger.info("=== Phase 4: Boundary Mapping ===")
         remaining = min(boundary_budget, budget - total_used)
 
@@ -460,17 +508,21 @@ def run_campaign(
                 start_exp_id=exp_id,
                 start_trial=trial_index,
                 optuna_db=optuna_db,
+                on_experiment=on_experiment,
+                stop_event=stop_event,
             )
             total_used += result.boundary_experiments
+            exp_id += result.boundary_experiments
+            trial_index += result.boundary_experiments
     elif not discovered_failures:
         logger.info("No failures discovered — skipping boundary mapping")
 
-    # For binary Raspberry Pi outcomes there is no robustness gradient to
+    # For binary Raspberry Pi / Nano outcomes there is no robustness gradient to
     # minimize. Walk adjacent 8-bit voltage codes around each discovered fail
     # point to find the exact failing interval on each pin.
     pin_localization_tests = 0
-    if (localize_pin_ranges and "buzzer_working" in contract.required_measurements
-            and discovered_failures):
+    if (localize_pin_ranges and is_binary_pin
+            and discovered_failures and not is_stopped()):
         logger.info("=== Pin Range Localization ===")
         pin_localization_tests = _localize_pin_failure_regions(
             contract=contract,
@@ -485,46 +537,77 @@ def run_campaign(
             benchmark=benchmark,
             seed=seed,
             binary_single_region=single_region_search,
+            on_experiment=on_experiment,
+            stop_event=stop_event,
         )
         total_used += pin_localization_tests
 
     result.experiments_executed = total_used
     result.boundary_experiments += pin_localization_tests
+    if is_stopped():
+        result.status = "stopped"
 
     # Finalize
     storage.finish_campaign(campaign_id)
     storage.close()
     planner.close()
-    if hardware_port:
+    if owns_executor and hardware_port:
         executor.close()
 
-    logger.info("Campaign %s completed: %d experiments, %d failures found",
-                campaign_id, total_used, len(discovered_failures))
+    logger.info("Campaign %s %s: %d experiments, %d failures found",
+                campaign_id, result.status, total_used, len(discovered_failures))
 
     return result
 
 
-def _execute_config(executor: ExperimentExecutor, config: ExperimentConfig,
-                    contract: ExperimentContract) -> ExecutionResult:
+def _execute_config(
+    executor: ExperimentExecutor,
+    config: ExperimentConfig,
+    contract: ExperimentContract,
+    phase: Optional[str] = None,
+) -> ExecutionResult:
     """Execute with a domain-specific command while retaining contract params."""
-    if contract.contract_id.startswith("raspi_"):
+    if phase is not None and hasattr(executor, "set_phase"):
+        executor.set_phase(phase)
+    if _is_binary_pin_contract(contract):
         config.command = "RUN_PIN_TEST"
     return executor.execute(config)
 
 
-def _print_pin_iteration(config: ExperimentConfig, execution: ExecutionResult,
-                         verdict: OracleVerdict, phase: str) -> None:
+def _print_pin_iteration(
+    config: ExperimentConfig,
+    execution: ExecutionResult,
+    verdict: OracleVerdict,
+    phase: str,
+    contract: Optional[ExperimentContract] = None,
+) -> None:
     """Print only the current pin test and its observed result."""
     values = " ".join(
         f"{name}={float(value):.4f}V"
         for name, value in config.parameters.items()
     )
-    buzzer = execution.results.get("buzzer_working")
-    observation = (
-        "BUZZER WORKING" if buzzer == 1 else
-        "BUZZER FAILED" if buzzer == 0 else
-        "NO BUZZER RESULT"
+    uses_buzzer = "buzzer_working" in execution.results or (
+        contract is not None and "buzzer_working" in contract.required_measurements
     )
+    if uses_buzzer:
+        val = execution.results.get("buzzer_working")
+        observation = (
+            "BUZZER WORKING" if val == 1 else
+            "BUZZER FAILED" if val == 0 else
+            "NO BUZZER RESULT"
+        )
+    else:
+        metric_key = (
+            contract.required_measurements[0]
+            if contract is not None and contract.required_measurements
+            else "output_working"
+        )
+        val = execution.results.get(metric_key)
+        observation = (
+            "OUTPUT WORKING" if val == 1 else
+            "OUTPUT FAILED" if val == 0 else
+            "NO OUTPUT RESULT"
+        )
     outcome = {
         OracleOutcome.PASS: "PASS",
         OracleOutcome.DUT_FAILURE: "FAIL",
@@ -548,6 +631,8 @@ def _localize_pin_failure_regions(
     benchmark: str,
     seed: int,
     binary_single_region: bool = False,
+    on_experiment: Optional[Callable[[dict[str, Any]], None]] = None,
+    stop_event: Optional[threading.Event] = None,
 ) -> int:
     """Find inclusive failing 8-bit code ranges around discovered failure points.
 
@@ -569,17 +654,30 @@ def _localize_pin_failure_regions(
 
     def run_probe(params: dict[str, Any]) -> OracleOutcome:
         nonlocal exp_id, trial_index, probe_count
+        if stop_event is not None and stop_event.is_set():
+            return OracleOutcome.SAFETY_ABORT
         config = ExperimentConfig(experiment_id=exp_id, parameters=dict(params))
         if validate_configuration(config, contract):
             return OracleOutcome.INVALID_EXPERIMENT
-        execution = _execute_config(executor, config, contract)
+        execution = _execute_config(executor, config, contract, phase="boundary")
         verdict = evaluate(execution, contract, config=config)
-        _print_pin_iteration(config, execution, verdict, phase="BOUNDARY")
+        _print_pin_iteration(config, execution, verdict, phase="BOUNDARY", contract=contract)
         storage.store_experiment(
             campaign_id, config, execution, verdict,
             phase="boundary", trial_index=trial_index,
             planner_type=planner_type, benchmark=benchmark, seed=seed,
         )
+        if on_experiment is not None:
+            on_experiment({
+                "campaign_id": campaign_id,
+                "experiment_id": config.experiment_id,
+                "phase": "boundary",
+                "trial_index": trial_index,
+                "config": config,
+                "exec_result": execution,
+                "verdict": verdict,
+                "localized_regions": list(result.localized_regions),
+            })
         exp_id += 1
         trial_index += 1
         probe_count += 1
@@ -595,6 +693,8 @@ def _localize_pin_failure_regions(
         return False
 
     for anchor_config, _ in failure_points:
+        if stop_event is not None and stop_event.is_set():
+            break
         anchor = dict(anchor_config.parameters)
         if already_localized(anchor):
             continue
@@ -602,12 +702,18 @@ def _localize_pin_failure_regions(
         region: dict[str, tuple[float, float]] = {}
         complete = True
         for pdef in stepped_params:
+            if stop_event is not None and stop_event.is_set():
+                complete = False
+                break
             step = float(pdef.step)
             max_code = int(round((pdef.high - pdef.low) / step))
             anchor_code = int(round((float(anchor[pdef.name]) - pdef.low) / step))
 
             bounds = []
             for direction in (-1, 1):
+                if stop_event is not None and stop_event.is_set():
+                    complete = False
+                    break
                 last_failing_code = anchor_code
                 if binary_single_region:
                     pass_code = 0 if direction < 0 else max_code
@@ -622,6 +728,9 @@ def _localize_pin_failure_regions(
                         break
 
                     while abs(last_failing_code - pass_code) > 1:
+                        if stop_event is not None and stop_event.is_set():
+                            complete = False
+                            break
                         code = (last_failing_code + pass_code) // 2
                         probe_params = dict(anchor)
                         probe_params[pdef.name] = pdef.low + code * step
@@ -639,6 +748,9 @@ def _localize_pin_failure_regions(
                 else:
                     code = anchor_code + direction
                     while 0 <= code <= max_code:
+                        if stop_event is not None and stop_event.is_set():
+                            complete = False
+                            break
                         probe_params = dict(anchor)
                         probe_params[pdef.name] = pdef.low + code * step
                         outcome = run_probe(probe_params)
@@ -655,7 +767,7 @@ def _localize_pin_failure_regions(
                     else:
                         bounds.append(pdef.low + last_failing_code * step)
 
-                if len(bounds) < (1 if direction == -1 else 2):
+                if not complete or len(bounds) < (1 if direction == -1 else 2):
                     complete = False
                     break
 
@@ -726,6 +838,8 @@ def _run_boundary_mapping(
     start_exp_id: int,
     start_trial: int,
     optuna_db: str,
+    on_experiment: Optional[Callable[[dict[str, Any]], None]] = None,
+    stop_event: Optional[threading.Event] = None,
 ) -> None:
     """Run boundary-mapping phase.
 
@@ -786,6 +900,8 @@ def _run_boundary_mapping(
     nearest_fail = None
 
     for _ in range(budget):
+        if stop_event is not None and stop_event.is_set():
+            break
         trial = boundary_study.ask()
         params: dict[str, Any] = {}
 
@@ -820,7 +936,7 @@ def _run_boundary_mapping(
             continue
 
         # Execute
-        exec_result = executor.execute(config)
+        exec_result = _execute_config(executor, config, contract, phase="boundary")
         boundary_used += 1
 
         verdict = evaluate(exec_result, contract, config=config)
@@ -831,6 +947,17 @@ def _run_boundary_mapping(
             planner_type=planner_type, benchmark=benchmark, seed=seed,
         )
         storage.store_boundary(campaign_id, config, verdict, trial_idx)
+        if on_experiment is not None:
+            on_experiment({
+                "campaign_id": campaign_id,
+                "experiment_id": config.experiment_id,
+                "phase": "boundary",
+                "trial_index": trial_idx,
+                "config": config,
+                "exec_result": exec_result,
+                "verdict": verdict,
+                "localized_regions": list(result.localized_regions),
+            })
 
         if verdict.robustness is not None:
             boundary_study.tell(trial, values=abs(verdict.robustness))

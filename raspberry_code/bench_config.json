@@ -1,0 +1,54 @@
+{
+  "serial_port": "/dev/ttyUSB0",
+  "baudrate": 115200,
+  "serial_timeout_s": 1.0,
+  "test_timeout_s": 10.0,
+  "default_settle_ms": 300,
+  "inputs": {
+    "led1": {
+      "kind": "led",
+      "pin": "D3",
+      "mode": "pwm",
+      "unit": "V",
+      "min": 0.0,
+      "max": 3.3,
+      "raw_max": 255
+    },
+    "led2": {
+      "kind": "led",
+      "pin": "D5",
+      "mode": "pwm",
+      "unit": "V",
+      "min": 0.0,
+      "max": 3.3,
+      "raw_max": 255
+    },
+    "led3": {
+      "kind": "led",
+      "pin": "D6",
+      "mode": "pwm",
+      "unit": "V",
+      "min": 0.0,
+      "max": 3.3,
+      "raw_max": 255
+    },
+    "led4": {
+      "kind": "led",
+      "pin": "D9",
+      "mode": "pwm",
+      "unit": "V",
+      "min": 0.0,
+      "max": 3.3,
+      "raw_max": 255
+    }
+  },
+  "outputs": {
+    "out_led": {
+      "kind": "led",
+      "pin": "D10",
+      "mode": "digital",
+      "unit": "bool",
+      "metric_name": "output_working"
+    }
+  }
+}
