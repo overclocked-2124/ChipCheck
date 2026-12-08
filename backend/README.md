@@ -1,6 +1,6 @@
 # ChipCheck Laptop FastAPI Backend
 
-Runs the ChipCheck adaptive experiment algorithm (Optuna TPE / Random, safety validation, measurement oracle, failure confirmation, and 4D pin range localization) as a FastAPI service for the frontend and talks to the Raspberry Pi bridge over HTTP.
+Runs the Sutej-2 variable-dimension (4–20 pin) Optuna TPE / Random fault discovery + binary-search `localize_box` algorithm as a FastAPI service for the frontend, communicating with the Raspberry Pi bridge over HTTP (with fallback to ChipCheck's timing campaign runner for non-pin contracts like `esp32_timing.yaml`).
 
 ## 1. Install Dependencies
 

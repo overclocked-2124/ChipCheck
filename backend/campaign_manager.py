@@ -11,13 +11,15 @@ from typing import Any, Callable, Optional
 
 import httpx
 
+from backend.algorithm import run_sutej2_search
 from backend.config import BackendSettings
 from backend.schemas import ManualTestRequest, StartCampaignRequest
-from chipcheck.campaign import CampaignResult, run_campaign
+from chipcheck.campaign import CampaignResult, _is_binary_pin_contract, run_campaign
 from chipcheck.contract import load_contract, validate_contract
 from chipcheck.contract.safety import validate_configuration
 from chipcheck.executor import ExperimentExecutor
 from chipcheck.executor.raspi_http_executor import RaspiHttpExecutor
+from chipcheck.executor.raspi_simulator import RaspiPinSimulator
 from chipcheck.models import (
     ExecutionResult,
     ExecutionStatus,
@@ -143,6 +145,7 @@ class ManagedCampaign:
     contract_id: str
     contract_path: str
     contract: ExperimentContract
+    algorithm: str
     planner: str
     mode: str
     pi_url: str
@@ -166,6 +169,7 @@ class ManagedCampaign:
             "campaign_id": self.campaign_id,
             "contract_id": self.contract_id,
             "contract_path": self.contract_path,
+            "algorithm": self.algorithm,
             "planner": self.planner,
             "mode": self.mode,
             "budget": self.budget,
@@ -177,6 +181,7 @@ class ManagedCampaign:
             "created_at": self.created_at,
             "completed_at": self.completed_at,
             "experiments_executed": self.summary_data.get("experiments_executed", len(self.experiments)),
+            "discovery_tests": self.summary_data.get("discovery_tests", 0),
             "valid_observations": self.summary_data.get("valid_observations", 0),
             "invalid_attempts": self.summary_data.get("invalid_attempts", 0),
             "rejected_proposals": self.summary_data.get("rejected_proposals", 0),
@@ -250,6 +255,11 @@ class CampaignManager:
 
         target_pi_url = (req.pi_url or self.settings.pi_url).rstrip("/")
         campaign_id = f"{req.planner}_{contract.contract_id}_s{req.seed}_{uuid.uuid4().hex[:8]}"
+        algorithm_name = (
+            f"sutej2_{req.planner}"
+            if _is_binary_pin_contract(contract)
+            else "chipcheck_legacy"
+        )
 
         with self._lock:
             if req.mode == "pi" and self._active_campaign_id is not None:
@@ -264,6 +274,7 @@ class CampaignManager:
                 contract_id=contract.contract_id,
                 contract_path=str(req.contract_path),
                 contract=contract,
+                algorithm=algorithm_name,
                 planner=req.planner,
                 mode=req.mode,
                 pi_url=target_pi_url,
@@ -287,6 +298,7 @@ class CampaignManager:
     def _run_campaign_worker(self, managed: ManagedCampaign, req: StartCampaignRequest) -> None:
         executor: Optional[ExperimentExecutor] = None
         try:
+            is_binary_pin = _is_binary_pin_contract(managed.contract)
             if req.mode == "pi":
                 client = self._build_http_client(managed.pi_url)
                 executor = RaspiHttpExecutor(
@@ -298,8 +310,11 @@ class CampaignManager:
                     settle_ms=req.settle_ms,
                     http_client=client,
                 )
-            elif managed.contract_id.startswith("nano_"):
-                executor = _LocalMockNano5LedExecutor(managed.contract)
+            elif is_binary_pin:
+                if managed.contract_id.startswith("nano_"):
+                    executor = _LocalMockNano5LedExecutor(managed.contract)
+                else:
+                    executor = RaspiPinSimulator(scenario=req.benchmark, seed=req.seed)
 
             def on_experiment(event: dict[str, Any]) -> None:
                 cfg: ExperimentConfig = event["config"]
@@ -366,26 +381,48 @@ class CampaignManager:
                         )
                     self._latest_live_state = live_snapshot
 
-            result: CampaignResult = run_campaign(
-                contract=managed.contract,
-                planner_type=req.planner,
-                benchmark=req.benchmark,
-                budget=req.budget,
-                seed=req.seed,
-                confirmation_replays=req.confirmation_replays,
-                output_dir=self.settings.output_dir,
-                console_only=True,
-                single_region_search=req.single_region,
-                localize_pin_ranges=req.localize_pin_ranges,
-                executor_override=executor,
-                on_experiment=on_experiment,
-                stop_event=managed.stop_event,
-                campaign_id_override=managed.campaign_id,
-            )
+            if is_binary_pin:
+                assert executor is not None
+                result = run_sutej2_search(
+                    contract=managed.contract,
+                    executor=executor,
+                    campaign_id=managed.campaign_id,
+                    planner_type=req.planner,
+                    budget=req.budget,
+                    seed=req.seed,
+                    localize_pin_ranges=req.localize_pin_ranges,
+                    confirmation_replays=req.confirmation_replays,
+                    on_experiment=on_experiment,
+                    stop_event=managed.stop_event,
+                )
+            else:
+                result = run_campaign(
+                    contract=managed.contract,
+                    planner_type=req.planner,
+                    benchmark=req.benchmark,
+                    budget=req.budget,
+                    seed=req.seed,
+                    confirmation_replays=req.confirmation_replays,
+                    output_dir=self.settings.output_dir,
+                    console_only=True,
+                    single_region_search=req.single_region,
+                    localize_pin_ranges=req.localize_pin_ranges,
+                    executor_override=executor,
+                    on_experiment=on_experiment,
+                    stop_event=managed.stop_event,
+                    campaign_id_override=managed.campaign_id,
+                )
 
+            discovery_count = max(
+                0,
+                result.experiments_executed
+                - result.boundary_experiments
+                - len(result.confirmation_results),
+            )
             with self._lock:
                 managed.summary_data = {
                     "experiments_executed": result.experiments_executed,
+                    "discovery_tests": discovery_count,
                     "valid_observations": result.valid_observations,
                     "invalid_attempts": result.invalid_attempts,
                     "rejected_proposals": result.rejected_proposals,

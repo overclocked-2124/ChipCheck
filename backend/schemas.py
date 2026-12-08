@@ -10,11 +10,11 @@ class StartCampaignRequest(BaseModel):
     contract_path: str = Field(default="contracts/nano_5led.yaml")
     planner: Literal["tpe", "random"] = Field(default="tpe")
     benchmark: str = Field(default="R1")
-    budget: int = Field(default=60, ge=1, le=5000)
+    budget: int = Field(default=1000, ge=1, le=5000)
     seed: int = Field(default=42)
     single_region: bool = Field(default=True)
     localize_pin_ranges: bool = Field(default=True)
-    confirmation_replays: int = Field(default=3, ge=0, le=50)
+    confirmation_replays: int = Field(default=0, ge=0, le=50)
     mode: Literal["pi", "simulator"] = Field(default="pi")
     pi_url: Optional[str] = Field(default=None)
     settle_ms: Optional[int] = Field(default=None, ge=0, le=10000)
@@ -32,6 +32,7 @@ class CampaignSummary(BaseModel):
     campaign_id: str
     contract_id: str
     contract_path: str
+    algorithm: str = "sutej2_tpe"
     planner: str
     mode: str
     budget: int
@@ -43,6 +44,7 @@ class CampaignSummary(BaseModel):
     created_at: str
     completed_at: Optional[str] = None
     experiments_executed: int = 0
+    discovery_tests: int = 0
     valid_observations: int = 0
     invalid_attempts: int = 0
     rejected_proposals: int = 0

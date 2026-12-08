@@ -10,9 +10,21 @@ from pathlib import Path
 import httpx
 from fastapi.testclient import TestClient
 
+from backend.algorithm import CODE_MAX, VOLTAGE_MAX, run_sutej2_search, volts_to_code
 from backend.app import create_app as create_backend_app
 from backend.config import BackendSettings
 from chipcheck.contract import load_contract, validate_contract
+from chipcheck.executor import ExperimentExecutor
+from chipcheck.models import (
+    ExecutionResult,
+    ExecutionStatus,
+    ExperimentConfig,
+    ExperimentContract,
+    FunctionalRequirement,
+    ParamType,
+    ParameterDef,
+    SafetyLimit,
+)
 from raspberry_code.nano_driver import (
     MockNanoDriver,
     NanoProtocolError,
@@ -311,12 +323,12 @@ class TestEndToEndBackendToPiToMockNano(unittest.TestCase):
                     "seed": 42,
                     "single_region": True,
                     "localize_pin_ranges": True,
-                    "confirmation_replays": 2,
                     "mode": "pi",
                     "settle_ms": 0,
                 },
             )
             self.assertEqual(start.status_code, 202)
+            self.assertEqual(start.json()["algorithm"], "sutej2_tpe")
             campaign_id = start.json()["campaign_id"]
 
             deadline = time.monotonic() + 15.0
@@ -331,9 +343,10 @@ class TestEndToEndBackendToPiToMockNano(unittest.TestCase):
 
             self.assertIsNotNone(summary)
             self.assertEqual(summary["status"], "completed", msg=summary.get("error"))
-            self.assertGreater(len(summary["discovery_failures"]), 0)
-            self.assertEqual(summary["confirmed_failures"], 2)
-            self.assertEqual(summary["reproduction_rate"], 1.0)
+            self.assertEqual(summary["algorithm"], "sutej2_tpe")
+            self.assertEqual(summary["experiments_to_first_failure"], 5)
+            self.assertEqual(summary["discovery_tests"], 5)
+            self.assertEqual(len(summary["discovery_failures"]), 1)
             self.assertEqual(len(summary["localized_regions"]), 1)
 
             region = summary["localized_regions"][0]
@@ -346,6 +359,10 @@ class TestEndToEndBackendToPiToMockNano(unittest.TestCase):
             self.assertEqual(results_resp.status_code, 200)
             res_body = results_resp.json()
             self.assertEqual(res_body["count"], summary["experiments_executed"])
+            stream_ids = [item["experiment_id"] for item in res_body["items"]]
+            self.assertEqual(stream_ids, list(range(1, summary["experiments_executed"] + 1)))
+            for item in res_body["items"]:
+                self.assertEqual(len(item["channels"]), 5)
             self.assertIsNotNone(res_body["live_state"])
             self.assertEqual(len(res_body["live_state"]["channels"]), 5)
             self.assertGreater(len(driver.history), 10)
@@ -353,6 +370,40 @@ class TestEndToEndBackendToPiToMockNano(unittest.TestCase):
             live = client.get("/api/live")
             self.assertEqual(live.status_code, 200)
             self.assertTrue(live.json()["device_connected"])
+
+    def test_e2e_optional_confirmation_replays(self):
+        backend_app, _, _ = self._make_wired_apps(step_delay_s=0.0)
+        with TestClient(backend_app) as client:
+            start = client.post(
+                "/api/campaigns",
+                json={
+                    "contract_path": "contracts/nano_5led.yaml",
+                    "planner": "tpe",
+                    "budget": 60,
+                    "seed": 42,
+                    "localize_pin_ranges": True,
+                    "confirmation_replays": 2,
+                    "mode": "pi",
+                    "settle_ms": 0,
+                },
+            )
+            self.assertEqual(start.status_code, 202)
+            campaign_id = start.json()["campaign_id"]
+
+            deadline = time.monotonic() + 15.0
+            summary = None
+            while time.monotonic() < deadline:
+                summary = client.get(f"/api/campaigns/{campaign_id}").json()
+                if summary["status"] in ("completed", "failed", "stopped"):
+                    break
+                time.sleep(0.02)
+
+            self.assertIsNotNone(summary)
+            self.assertEqual(summary["status"], "completed", msg=summary.get("error"))
+            self.assertEqual(summary["discovery_tests"], 5)
+            self.assertEqual(summary["confirmed_failures"], 2)
+            self.assertEqual(summary["reproduction_rate"], 1.0)
+            self.assertEqual(len(summary["localized_regions"]), 1)
 
     def test_manual_test_and_campaign_stop(self):
         backend_app, _, _ = self._make_wired_apps(step_delay_s=0.02)
@@ -400,6 +451,94 @@ class TestEndToEndBackendToPiToMockNano(unittest.TestCase):
                     break
                 time.sleep(0.02)
             self.assertIn(final_status, ("stopped", "completed"))
+
+
+class _NDimBoxExecutor(ExperimentExecutor):
+    def __init__(self, pin_count: int, low_code: int, high_code: int):
+        self.pin_count = pin_count
+        self.low_code = low_code
+        self.high_code = high_code
+        self.step = VOLTAGE_MAX / CODE_MAX
+
+    def get_name(self) -> str:
+        return f"NDimBoxExecutor({self.pin_count})"
+
+    def execute(self, config: ExperimentConfig) -> ExecutionResult:
+        codes = [
+            int(round(float(config.parameters[f"pin{i + 1}"]) / self.step))
+            for i in range(self.pin_count)
+        ]
+        failed = all(self.low_code <= c <= self.high_code for c in codes)
+        return ExecutionResult(
+            experiment_id=config.experiment_id,
+            status=ExecutionStatus.COMPLETED,
+            results={"output_working": 0 if failed else 1},
+        )
+
+
+def _make_n_pin_contract(pin_count: int) -> ExperimentContract:
+    step = VOLTAGE_MAX / CODE_MAX
+    return ExperimentContract(
+        contract_id=f"nano_{pin_count}pin_test",
+        version="1.0",
+        name=f"{pin_count}-pin synthetic fault contract",
+        parameters=[
+            ParameterDef(
+                name=f"pin{i + 1}",
+                param_type=ParamType.CONTINUOUS,
+                low=0.0,
+                high=VOLTAGE_MAX,
+                step=step,
+            )
+            for i in range(pin_count)
+        ],
+        requirements=[
+            FunctionalRequirement(
+                name="output_functional",
+                metric="output_working",
+                operator=">=",
+                threshold=1,
+                is_primary=True,
+            )
+        ],
+        safety_limits=[
+            SafetyLimit(parameter=f"pin{i + 1}", min_value=0.0, max_value=VOLTAGE_MAX)
+            for i in range(pin_count)
+        ],
+        required_measurements=["output_working"],
+        budget=1000,
+    )
+
+
+class TestSutej2HighDimensionalSearch(unittest.TestCase):
+    def test_recovers_exact_sutej2_box_at_10_and_20_dimensions(self):
+        low_code = volts_to_code(0.3)
+        high_code = volts_to_code(3.0)
+        step = VOLTAGE_MAX / CODE_MAX
+
+        for pin_count in (10, 20):
+            with self.subTest(pin_count=pin_count):
+                contract = _make_n_pin_contract(pin_count)
+                executor = _NDimBoxExecutor(pin_count, low_code, high_code)
+                result = run_sutej2_search(
+                    contract=contract,
+                    executor=executor,
+                    campaign_id=f"sutej2_{pin_count}d",
+                    planner_type="tpe",
+                    budget=1000,
+                    seed=42,
+                    localize_pin_ranges=True,
+                )
+                self.assertEqual(result.status, "completed")
+                self.assertIsNotNone(result.experiments_to_first_failure)
+                self.assertEqual(len(result.localized_regions), 1)
+                region = result.localized_regions[0]
+                for i in range(pin_count):
+                    lo_v, hi_v = region[f"pin{i + 1}"]
+                    self.assertEqual(
+                        (int(round(lo_v / step)), int(round(hi_v / step))),
+                        (low_code, high_code),
+                    )
 
 
 if __name__ == "__main__":
