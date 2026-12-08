@@ -1,78 +1,96 @@
-# 3.3 V Arduino Nano setup
+# Variable pin-count Nano demo (4–20 inputs)
 
-These steps assume a **Nano 33 IoT or Nano 33 BLE**. These are 3.3 V boards;
-the classic Arduino Nano is 5 V and needs a different PWM mapping. The sketch
-uses D3, D5, and D6 for LED PWM, D9 for the buzzer module signal, and
-`LED_BUILTIN` to show failures.
+This demo targets a 3.3 V Nano (Nano 33 IoT or Nano 33 BLE). You choose a
+dimension from 4 to 20 with `--pins`. The built-in fault is fixed at
+0.3–3.0 V-equivalent on **every** input. A failure is injected when all chosen
+inputs are within that interval simultaneously. The host runs TPE sequentially
+and localizes the edges after finding a failure.
 
-The contract and host print a 0–3.3 V PWM-average-equivalent scale. The Nano's
-PWM pin switches between 0 and 3.3 V; it does not produce a steady analog
-voltage. The failure is injected in the sketch, so this is a search demo, not
-detection of an unknown electrical fault.
+## Required hardware for 4–20 PWM outputs
 
-## Connections
+The Nano cannot independently output 20 PWM channels. Use **two PCA9685
+16-channel PWM driver boards**. This sketch drives PCA channels 0–19 over I²C;
+the second board must be set to address `0x41` (solder its A0 address jumper).
+Install the Adafruit PWM Servo Driver library in Arduino IDE's Library Manager.
 
-Unplug USB while wiring. Use the pin labels printed on the board, not header
-position numbers.
+Use three-wire LED connections on each channel. On the PCA9685 driver board,
+connect each channel's PWM output through its own **330–470 Ω resistor** to an
+LED long leg; connect each LED short leg to the driver's GND. Connect LED 1–16
+to PCA board A channels 0–15, then LED 17–20 to board B channels 0–3. The
+remaining channels can be unused. Use a suitable regulated 3.3 V supply for
+the PCA logic/output supply as appropriate for the exact breakout, and connect
+grounds together. Follow the breakout's VCC/V+ labels and current limits; do
+not assume V+ is the logic supply.
 
-**Buzzer module:** this wiring is for a module with three pins (`VCC`, `GND`,
-and `SIG`/`IN`), whose documentation says it works from 3.3 V and accepts a
-3.3 V logic signal.
+Nano connections:
 
-| Buzzer module pin | Nano connection |
+| Nano 33 pin | Connect to |
 |---|---|
-| `VCC` / `+` | `3V3` |
-| `GND` / `-` | `GND` |
-| `SIG` / `IN` | `D9` |
+| `3V3` | PCA9685 A `VCC` and PCA9685 B `VCC` (logic supply) |
+| `GND` | both PCA `GND` pins and buzzer module `GND` |
+| `A4 / SDA` | both PCA `SDA` pins |
+| `A5 / SCL` | both PCA `SCL` pins |
+| `D9` | buzzer module `SIG`/`IN` |
+| `3V3` | buzzer module `VCC` only if rated for 3.3 V |
 
-If the module is marked 5 V only, or has only two pins, do not connect it this
-way; check its part number or label first. If it is active-low, change
-`BUZZER_ACTIVE_HIGH` to `false` in the sketch and upload it again. No external
-transistor is needed for a module whose onboard driver takes the buzzer current
-and whose signal pin is a 3.3 V logic input.
+Use a buzzer module with onboard driver, separate signal input, and 3.3 V logic
+compatibility. If it is active-low, set `BUZZER_ACTIVE_HIGH` to `false` in the
+sketch. PWM is a 0–3.3 V pulse train with a 0–3.3 V average-equivalent setting,
+not a steady analog voltage. The fault is software-injected, not sensed from
+real circuit behavior.
 
-**Three LEDs (optional):** give every LED its own series resistor:
+Do not use the 3.3 Ω, 19 Ω, 20 Ω, 25 Ω, 45 kΩ, or 390 kΩ resistors for these
+LED channels. Get a separate 330–470 Ω resistor for each LED. The existing
+100 kΩ resistor would make ordinary LEDs very dim.
 
-- `D3` → resistor → LED long leg; LED short leg → `GND`
-- `D5` → resistor → LED long leg; LED short leg → `GND`
-- `D6` → resistor → LED long leg; LED short leg → `GND`
+## Upload firmware
 
-Use about 330–470 Ω for clearly visible LEDs. Orange-white-yellow is 390 kΩ;
-45 kΩ is also much too high for bright LEDs, so leave the external LEDs
-disconnected for now. The buzzer and Nano's built-in LED are enough to run the
-demo. At each test the built-in LED gives a brief start flash, the PWM values
-are held for 0.5 seconds, and then the result is signaled: two short buzzer
-beeps for pass, or three LED flashes followed by a steady LED for failure.
+1. In Arduino IDE, install the board package for your exact Nano 33 model.
+2. In Library Manager, install **Adafruit PWM Servo Driver Library**.
+3. Open `hardware/ArduinoNanoFaultDemo/ArduinoNanoFaultDemo.ino`.
+4. Select **Nano 33 IoT** or **Nano 33 BLE** matching the board, then select
+   its port and upload.
+5. Close the Serial Monitor before starting the host script.
 
-## Upload the sketch
-
-1. Install Arduino IDE and connect the Nano by USB.
-2. Open `hardware/ArduinoNanoFaultDemo/ArduinoNanoFaultDemo.ino`.
-3. In **Tools → Board**, select the exact board: **Arduino Nano 33 IoT** or
-   **Arduino Nano 33 BLE**. Install its board package if Arduino IDE prompts.
-4. Select the Nano under **Tools → Port** and click **Upload**.
-5. Close Arduino IDE's Serial Monitor before running the Python program.
-
-## Run the search
+## Run the host search
 
 From PowerShell in the `ChipCheck` folder:
 
 ```powershell
-python -m pip install optuna pyserial
+python -m pip install optuna
 ```
 
-Find the Nano's serial port in Arduino IDE's **Tools → Port** menu or Device
-Manager, then replace `COM4` below with that port:
+To check the algorithm without the Nano, run the simulator first:
 
 ```powershell
-python hardware/arduino_nano_fault_demo.py --port COM4 --scenario R2 --trials 200 --seed 42
+python hardware/arduino_nano_fault_demo.py --simulate --pins 4 --trials 1000 --seed 42
 ```
 
-The computer proposes a test, sends it over USB, and waits for the Nano's
-result before proposing the next one. The CLI prints each test. R2 is the
-broad/easy seeded fault. R1 and R3 are narrower; R4 has no fault. To skip extra
-boundary probes after the first discovered failure, add `--no-localize`.
+It applies the same fault rule as the Nano firmware, prints every simulated
+test, and runs without physical delays. Its test count is algorithm steps, not
+hardware execution time.
 
-The reported voltage values are PWM-average equivalents, not measured analog
-voltages. Do not connect the Nano PWM pins to a device expecting steady analog
-voltage without appropriate conversion hardware.
+To benchmark five repeatable seeds for every supported size (4–20), run:
+
+```powershell
+python hardware/run_nano_simulation_benchmark.py --repeats 5 --first-seed 42 --budget 1000
+```
+
+This writes per-campaign CSV data and a Markdown summary report in `hardware/`.
+
+For a connected Nano, run:
+
+```powershell
+python -m pip install pyserial
+python hardware/arduino_nano_fault_demo.py --port COM4 --pins 4 --trials 1000 --seed 42
+```
+
+Replace `COM4` with the port shown in Device Manager/Arduino IDE. Choose any
+pin count from 4 through 20, for example `--pins 8` or `--pins 20`. There are
+no per-pin fault flags: every input uses the fixed 0.3–3.0 V-equivalent window.
+Use `--no-localize` if you only want discovery without edge probes.
+
+Each test prints all requested input values and the returned pass/fail. The
+buzzer double-beeps for pass; the built-in LED flashes and stays on for a
+failure. The discovery limit applies to TPE tests; range localization adds
+boundary tests after a failure is found.

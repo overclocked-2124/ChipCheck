@@ -1,101 +1,131 @@
 /*
- * ChipCheck seeded-fault demo for classic Arduino Nano (ATmega328P).
+ * ChipCheck variable-dimension seeded fault demo for a 3.3 V Arduino Nano.
+ * The host sends one configuration (4..20 inputs and code intervals), then
+ * sends tests sequentially. Two PCA9685 boards provide up to 32 PWM channels.
+ * The failure is intentionally injected here; no real circuit is measured.
  *
- * USB serial protocol (115200 baud):
- *   Host -> Nano: H\n
- *   Nano -> Host: READY\n
- *   Host -> Nano: T,<id>,<scenario 1-4>,<led1 0-255>,<led2 0-255>,<led3 0-255>\n
- *   Nano -> Host: R,<id>,P\n or R,<id>,F\n
- *
- * The fault is intentionally injected by this firmware. It does not measure
- * an electrical failure in a real device. Test codes represent 0..3.3 V
- * average-equivalent levels on a 3.3 V Nano. PWM is still a pulse train,
- * not a steady analog voltage.
+ * Serial protocol, 115200 baud, newline delimited:
+ *   H\n                                      -> READY\n
+ *   C,<n>,<lo1>,<hi1>,...<lon>,<hin>\n     -> CFG,<n>\n
+ *   T,<id>,<n>,<code1>,...,<coden>\n       -> R,<id>,P|F\n
  */
-/*
+
+#include <Wire.h>
+#include <Adafruit_PWMServoDriver.h>
 #include <stdlib.h>
 #include <string.h>
 
-const uint8_t LED1_PIN = 3;  // PWM
-const uint8_t LED2_PIN = 5;  // PWM
-const uint8_t LED3_PIN = 6;  // PWM
-const uint8_t BUZZER_SIGNAL_PIN = 9; // Signal input on a buzzer module with its own driver
-const uint8_t STATUS_LED_PIN = LED_BUILTIN; // ON means seeded FAIL
+const uint8_t MAX_INPUTS = 20;
+const uint8_t MIN_INPUTS = 4;
+const uint8_t BUZZER_SIGNAL_PIN = 9;
+const uint8_t STATUS_LED_PIN = LED_BUILTIN;
+const uint16_t PWM_FULL_SCALE = 4095;
 const unsigned long SETTLE_MS = 500;
 const unsigned long BEEP_ON_MS = 100;
 const unsigned long BEEP_GAP_MS = 80;
 const unsigned long STATUS_FLASH_MS = 100;
-const bool BUZZER_ACTIVE_HIGH = true; // Change to false only for an active-low module
+const bool BUZZER_ACTIVE_HIGH = true;
 
-char lineBuffer[64];
+Adafruit_PWMServoDriver pwmA(0x40);
+Adafruit_PWMServoDriver pwmB(0x41);
+uint8_t inputCount = 0;
+uint8_t faultLow[MAX_INPUTS];
+uint8_t faultHigh[MAX_INPUTS];
+char lineBuffer[192];
 uint8_t lineLength = 0;
 
-bool inside(int value, int low, int high) {
-  return value >= low && value <= high;
-}
-
-bool injectedFailure(int scenario, int a, int b, int c) {
-  switch (scenario) {
-    case 1: return inside(a, 85, 170) && inside(b, 163, 177) && inside(c, 132, 162);
-    case 2: return inside(a, 62, 193) && inside(b, 78, 216) && inside(c, 39, 193);
-    case 3: return inside(a, 194, 216) && inside(b, 39, 61) && inside(c, 217, 239);
-    case 4: return false; // Control scenario: no injected failure
-    default: return false;
-  }
-}
-
-bool parseUnsigned(char *text, unsigned long &value) {
+bool parseNumber(char *text, unsigned long &value) {
   if (text == NULL || *text == '\0') return false;
   char *end = NULL;
   value = strtoul(text, &end, 10);
   return end != text && *end == '\0';
 }
 
-uint8_t pwmFor3V3Equivalent(uint8_t code) {
-  // On a 3.3 V Nano, full PWM scale maps to a 0..3.3 V pulse average.
-  return code;
+bool setPwmChannel(uint8_t channel, uint8_t code) {
+  uint16_t duty = ((uint32_t)code * PWM_FULL_SCALE + 127) / 255;
+  if (channel < 16) pwmA.setPin(channel, duty, false);
+  else pwmB.setPin(channel - 16, duty, false);
+  return true;
 }
 
-void handleLine(char *line) {
-  if (strcmp(line, "H") == 0) {
-    Serial.println(F("READY"));
-    return;
-  }
+void printError(const __FlashStringHelper *message) {
+  Serial.print(F("ERR,"));
+  Serial.println(message);
+}
 
-  // Expected fields: T,id,scenario,led1,led2,led3
-  char *fields[6];
+void configureFault(char *line) {
+  char *fields[2 + MAX_INPUTS * 2];
   uint8_t count = 0;
   char *token = strtok(line, ",");
-  while (token != NULL && count < 6) {
+  while (token != NULL && count < 2 + MAX_INPUTS * 2) {
     fields[count++] = token;
     token = strtok(NULL, ",");
   }
-  if (token != NULL || count != 6 || strcmp(fields[0], "T") != 0) {
-    Serial.println(F("ERR,FORMAT"));
+  unsigned long n;
+  if (token != NULL || count < 10 || strcmp(fields[0], "C") != 0 ||
+      !parseNumber(fields[1], n) || n < MIN_INPUTS || n > MAX_INPUTS ||
+      count != 2 + 2 * n) {
+    printError(F("CONFIG_FORMAT"));
+    return;
+  }
+  for (uint8_t i = 0; i < n; ++i) {
+    unsigned long lo, hi;
+    if (!parseNumber(fields[2 + 2 * i], lo) ||
+        !parseNumber(fields[3 + 2 * i], hi) || lo > 255 || hi > 255 || lo > hi) {
+      printError(F("CONFIG_RANGE"));
+      return;
+    }
+    faultLow[i] = (uint8_t)lo;
+    faultHigh[i] = (uint8_t)hi;
+  }
+  inputCount = (uint8_t)n;
+  for (uint8_t i = 0; i < inputCount; ++i) setPwmChannel(i, 0);
+  digitalWrite(STATUS_LED_PIN, LOW);
+  Serial.print(F("CFG,"));
+  Serial.println(inputCount);
+}
+
+void runTest(char *line) {
+  char *fields[3 + MAX_INPUTS];
+  uint8_t count = 0;
+  char *token = strtok(line, ",");
+  while (token != NULL && count < 3 + MAX_INPUTS) {
+    fields[count++] = token;
+    token = strtok(NULL, ",");
+  }
+  unsigned long id, n;
+  if (token != NULL || inputCount < MIN_INPUTS || count != 3 + inputCount ||
+      strcmp(fields[0], "T") != 0 || !parseNumber(fields[1], id) ||
+      !parseNumber(fields[2], n) || n != inputCount) {
+    printError(F("TEST_FORMAT"));
     return;
   }
 
-  unsigned long id, scenario, a, b, c;
-  if (!parseUnsigned(fields[1], id) || !parseUnsigned(fields[2], scenario) ||
-      !parseUnsigned(fields[3], a) || !parseUnsigned(fields[4], b) ||
-      !parseUnsigned(fields[5], c) || scenario < 1 || scenario > 4 ||
-      a > 255 || b > 255 || c > 255) {
-    Serial.println(F("ERR,VALUE"));
-    return;
+  uint8_t codes[MAX_INPUTS];
+  for (uint8_t i = 0; i < inputCount; ++i) {
+    unsigned long value;
+    if (!parseNumber(fields[3 + i], value) || value > 255) {
+      printError(F("TEST_VALUE"));
+      return;
+    }
+    codes[i] = (uint8_t)value;
   }
 
-  analogWrite(LED1_PIN, pwmFor3V3Equivalent((uint8_t)a));
-  analogWrite(LED2_PIN, pwmFor3V3Equivalent((uint8_t)b));
-  analogWrite(LED3_PIN, pwmFor3V3Equivalent((uint8_t)c));
-  digitalWrite(STATUS_LED_PIN, HIGH); // brief heartbeat while a test is applied
+  for (uint8_t i = 0; i < inputCount; ++i) setPwmChannel(i, codes[i]);
+  digitalWrite(STATUS_LED_PIN, HIGH);
   delay(60);
   digitalWrite(STATUS_LED_PIN, LOW);
   delay(SETTLE_MS);
 
-  bool failed = injectedFailure((int)scenario, (int)a, (int)b, (int)c);
-  // The module's onboard driver handles buzzer current; D9 only drives its signal input.
+  bool failed = true;
+  for (uint8_t i = 0; i < inputCount; ++i) {
+    if (codes[i] < faultLow[i] || codes[i] > faultHigh[i]) {
+      failed = false;
+      break;
+    }
+  }
+
   if (!failed) {
-    // Two short beeps mark a passing test.
     digitalWrite(BUZZER_SIGNAL_PIN, BUZZER_ACTIVE_HIGH ? HIGH : LOW);
     delay(BEEP_ON_MS);
     digitalWrite(BUZZER_SIGNAL_PIN, BUZZER_ACTIVE_HIGH ? LOW : HIGH);
@@ -105,8 +135,7 @@ void handleLine(char *line) {
     digitalWrite(BUZZER_SIGNAL_PIN, BUZZER_ACTIVE_HIGH ? LOW : HIGH);
   } else {
     digitalWrite(BUZZER_SIGNAL_PIN, BUZZER_ACTIVE_HIGH ? LOW : HIGH);
-    // Three flashes mark a seeded failure, then leave the LED on until next test.
-    for (uint8_t flash = 0; flash < 3; ++flash) {
+    for (uint8_t k = 0; k < 3; ++k) {
       digitalWrite(STATUS_LED_PIN, HIGH);
       delay(STATUS_FLASH_MS);
       digitalWrite(STATUS_LED_PIN, LOW);
@@ -121,18 +150,31 @@ void handleLine(char *line) {
   Serial.println(failed ? 'F' : 'P');
 }
 
+void handleLine(char *line) {
+  if (strcmp(line, "H") == 0) {
+    Serial.println(F("READY"));
+  } else if (line[0] == 'C' && line[1] == ',') {
+    configureFault(line);
+  } else if (line[0] == 'T' && line[1] == ',') {
+    runTest(line);
+  } else {
+    printError(F("COMMAND"));
+  }
+}
+
 void setup() {
-  pinMode(LED1_PIN, OUTPUT);
-  pinMode(LED2_PIN, OUTPUT);
-  pinMode(LED3_PIN, OUTPUT);
   pinMode(BUZZER_SIGNAL_PIN, OUTPUT);
   pinMode(STATUS_LED_PIN, OUTPUT);
-  analogWrite(LED1_PIN, 0);
-  analogWrite(LED2_PIN, 0);
-  analogWrite(LED3_PIN, 0);
   digitalWrite(BUZZER_SIGNAL_PIN, BUZZER_ACTIVE_HIGH ? LOW : HIGH);
   digitalWrite(STATUS_LED_PIN, LOW);
   Serial.begin(115200);
+  Wire.begin();
+  pwmA.begin();
+  pwmB.begin();
+  pwmA.setPWMFreq(1000);
+  pwmB.setPWMFreq(1000);
+  for (uint8_t i = 0; i < 16; ++i) pwmA.setPWM(i, 0, 0);
+  for (uint8_t i = 0; i < 16; ++i) pwmB.setPWM(i, 0, 0);
 }
 
 void loop() {
@@ -147,8 +189,7 @@ void loop() {
       lineBuffer[lineLength++] = ch;
     } else {
       lineLength = 0;
-      Serial.println(F("ERR,TOO_LONG"));
+      printError(F("LINE_TOO_LONG"));
     }
   }
 }
-*/
