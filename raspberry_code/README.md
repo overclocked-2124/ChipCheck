@@ -2,7 +2,24 @@
 
 Runs on the Raspberry Pi connected to the Arduino Nano over USB serial (`/dev/ttyUSB0`) and exposes the 2 abstracted HTTP APIs consumed by the laptop FastAPI backend and 3D UI.
 
-## 1. Setup on Raspberry Pi
+## One-Command Setup & Run
+
+Assuming the Pi's static Ethernet IP is already configured, run [raspberry_script.sh](raspberry_script.sh) from anywhere inside or outside the repo to create `.venv` if needed, install dependencies if missing, verify the Nano serial port, and start both the Pi bridge (`:8001`) and the FastAPI algorithm backend (`:8000`):
+
+```bash
+# Real Arduino Nano on /dev/ttyUSB0 (runs both :8001 and :8000)
+./raspberry_code/raspberry_script.sh
+
+# Without physical hardware (mock Nano)
+./raspberry_code/raspberry_script.sh --mock
+
+# Run only the Pi bridge (:8001) when the FastAPI backend runs on the laptop
+./raspberry_code/raspberry_script.sh --pi-only
+```
+
+---
+
+## 1. Setup on Raspberry Pi (Manual)
 
 ```bash
 python3 -m venv .venv
