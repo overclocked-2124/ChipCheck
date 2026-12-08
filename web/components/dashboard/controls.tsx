@@ -1,0 +1,101 @@
+"use client";
+
+import { useState } from "react";
+import { RiPauseFill, RiPlayFill, RiStopFill } from "@remixicon/react";
+import { Button } from "@/components/base/buttons/button";
+import { Meter } from "@/components/base/meter/meter";
+import { NumberField } from "@/components/base/number-field/number-field";
+import { SegmentedControl, SegmentedControlItem } from "@/components/base/segmented-control/segmented-control";
+import { counts, type Campaign, type Planner, type StartRequest, type Trial } from "@/lib/contract";
+import type { Command } from "@/lib/source";
+import { PieChart } from "@mui/x-charts/PieChart";
+import { C } from "@/components/charts/chart-theme";
+import { Panel } from "./panel";
+
+interface Props {
+  campaign: Campaign | null;
+  trials: Trial[];
+  ready: boolean;
+  onStart: (request: StartRequest) => void;
+  onCommand: (action: Command) => void;
+}
+
+export function Controls({ campaign, trials, ready, onStart, onCommand }: Props) {
+  const [planner, setPlanner] = useState<Planner>("tpe");
+  const [budget, setBudget] = useState(100);
+  const [seed, setSeed] = useState(42);
+  const status = campaign?.status ?? "idle";
+  const active = status === "running" || status === "paused";
+  const done = counts(trials.filter((t) => t.phase !== "boundary")).done;
+  const probes = counts(trials).done - done;
+  const total = campaign?.budget ?? budget;
+  const valid = Number.isFinite(budget) && Number.isFinite(seed);
+
+  return (
+    <Panel title="Campaign">
+      <div className="flex flex-col gap-1">
+        <span className="text-body-medium">Planner</span>
+        <SegmentedControl
+          aria-label="Planner"
+          className="self-start"
+          isDisabled={active}
+          selectedKeys={[planner]}
+          onSelectionChange={(keys) => setPlanner([...keys][0] as Planner)}
+        >
+          <SegmentedControlItem id="tpe">Adaptive (TPE)</SegmentedControlItem>
+          <SegmentedControlItem id="random">Random</SegmentedControlItem>
+        </SegmentedControl>
+      </div>
+      <div className="grid grid-cols-[minmax(0,1fr)] gap-3 sm:grid-cols-2 xl:grid-cols-1">
+        <NumberField label="Test budget" value={budget} onChange={setBudget} minValue={10} maxValue={1000} step={10} isDisabled={active} />
+        <NumberField label="Seed" value={seed} onChange={setSeed} minValue={0} maxValue={999999} isDisabled={active} formatOptions={{ useGrouping: false }} />
+      </div>
+      <div className="flex flex-wrap gap-2">
+        {!active && (
+          <Button leadingIcon={RiPlayFill} disabled={!ready || !valid} onClick={() => onStart({ planner, budget, seed })}>
+            Start campaign
+          </Button>
+        )}
+        {status === "running" && <Button variant="secondary" leadingIcon={RiPauseFill} onClick={() => onCommand("pause")}>Pause</Button>}
+        {status === "paused" && <Button leadingIcon={RiPlayFill} onClick={() => onCommand("resume")}>Resume</Button>}
+        {active && <Button variant="danger" leadingIcon={RiStopFill} onClick={() => onCommand("stop")}>Stop</Button>}
+      </div>
+      <Meter label="Budget used" value={done} maxValue={total} valueLabel={`${done} of ${total}`} />
+      {done + probes > 0 && <Spend trials={trials} />}
+      {campaign && (
+        <p className="text-caption-1-medium text-text-secondary">
+          Status: {status}{probes > 0 && `. Plus ${probes} edge probes, which are outside the budget.`}
+        </p>
+      )}
+    </Panel>
+  );
+}
+
+const SPEND = [
+  { phase: "exploration", label: "Explore (random)", color: "var(--color-accent-300)" },
+  { phase: "discovery", label: "Search (planner)", color: C.accent },
+  { phase: "confirmation", label: "Replay", color: "var(--color-accent-800)" },
+  { phase: "boundary", label: "Edge probes", color: C.muted },
+] as const;
+
+// Where the tests went: the search budget against the probes spent measuring edges.
+function Spend({ trials }: { trials: Trial[] }) {
+  const data = SPEND.map((s, id) => ({ id, label: s.label, color: s.color, value: trials.filter((t) => t.phase === s.phase && t.outcome !== null).length })).filter((d) => d.value);
+  const total = data.reduce((n, d) => n + d.value, 0);
+  return (
+    <div className="flex items-center gap-3 border-t border-border-table pt-4">
+      <div className="relative">
+        <PieChart width={104} height={104} hideLegend series={[{ data, innerRadius: 34, outerRadius: 50, paddingAngle: 2, cornerRadius: 3 }]} margin={0} />
+        <span className="pointer-events-none absolute inset-0 grid place-items-center text-headline-medium tabular-nums">{total}</span>
+      </div>
+      <ul className="flex flex-col gap-1 text-caption-1-medium text-text-secondary">
+        {data.map((d) => (
+          <li key={d.id} className="flex items-center gap-2 tabular-nums">
+            <span aria-hidden className="size-2 rounded-full" style={{ background: d.color }} />
+            {d.label} <span className="text-text-primary">{d.value}</span>
+          </li>
+        ))}
+      </ul>
+    </div>
+  );
+}

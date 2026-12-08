@@ -1,0 +1,22 @@
+/* ChipCheck green: re-tints BoardUI's accent ramp and surfaces. Components are untouched. */
+:root {
+  --color-accent-50: #ecfdf3; --color-accent-100: #d1fadf; --color-accent-200: #a6f0c0; --color-accent-300: #6ce09c;
+  --color-accent-400: #32c878; --color-accent-500: #12955a; --color-accent-600: #0d7d4b; --color-accent-700: #0b653e;
+  --color-accent-800: #0a5033; --color-accent-900: #09422b; --color-accent-950: #042618;
+}
+:root:not(.dark) { --color-background-full: #eef5f0; }
+.dark {
+  --color-background-full: #08110d;
+  --color-background-primary-default: #101a15;
+  --color-background-secondary-default: #16231c;
+  --color-background-tertiary-default: #1d2d24;
+}
+
+/* Motion: state changes ease in rather than snapping. */
+@keyframes rise { from { opacity: 0; transform: translateY(6px) } to { opacity: 1; transform: none } }
+@keyframes tick { from { opacity: 0; transform: scaleY(0) } to { opacity: 1; transform: none } }
+@keyframes verdict { 0% { opacity: 0; transform: translateY(-6px) scale(.96) } 60% { transform: translateY(0) scale(1.02) } 100% { opacity: 1; transform: none } }
+.animate-rise { animation: rise .45s cubic-bezier(.2,.8,.2,1) both }
+.animate-tick { animation: tick .35s cubic-bezier(.2,.8,.2,1) both }
+.animate-verdict { animation: verdict .45s cubic-bezier(.2,.8,.2,1) both }
+@media (prefers-reduced-motion: reduce) { .animate-rise, .animate-tick, .animate-verdict { animation: none } }

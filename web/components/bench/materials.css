@@ -1,0 +1,74 @@
+/* Real board materials: each class sets the kit's shading ramp for the solids inside it. */
+.bench { --anatomy-weight: .7px; }
+.bench .iso-svg { display: block; width: 100%; height: auto; overflow: hidden; }
+.m-mat      { --anatomy-paper:#16261f; --anatomy-top:#1a2f26; --anatomy-shade-0:#0b1511; --anatomy-shade-1:#0e1a15; --anatomy-shade-2:#101f19; --anatomy-shade-3:#13231c; --anatomy-mid:#2c4a3c; --anatomy-faint:#24402f; }
+.m-pcb-pi   { --anatomy-paper:#12713f; --anatomy-top:#157f47; --anatomy-shade-0:#08381f; --anatomy-shade-1:#0a4627; --anatomy-shade-2:#0d5730; --anatomy-shade-3:#106839; --anatomy-mid:#0a4a29; --anatomy-faint:#2a9a60; }
+.m-pcb-nano { --anatomy-paper:#0f5f93; --anatomy-top:#126aa3; --anatomy-shade-0:#08324d; --anatomy-shade-1:#0a3f61; --anatomy-shade-2:#0c4d76; --anatomy-shade-3:#0f5a89; --anatomy-mid:#093a5a; --anatomy-faint:#3b8cc0; }
+.m-steel    { --anatomy-paper:#c9ced3; --anatomy-top:#d8dde1; --anatomy-shade-0:#7c848b; --anatomy-shade-1:#8f979e; --anatomy-shade-2:#a6adb4; --anatomy-shade-3:#bcc2c8; --anatomy-mid:#646c73; --anatomy-faint:#eef1f3; }
+.m-chip     { --anatomy-paper:#1d2024; --anatomy-top:#26292e; --anatomy-shade-0:#0b0c0e; --anatomy-shade-1:#101214; --anatomy-shade-2:#15171a; --anatomy-shade-3:#1b1d21; --anatomy-mid:#3c4148; --anatomy-faint:#454a52; }
+.m-plastic  { --anatomy-paper:#24272b; --anatomy-top:#2e3237; --anatomy-shade-0:#0e1012; --anatomy-shade-1:#131518; --anatomy-shade-2:#191c1f; --anatomy-shade-3:#202327; --anatomy-mid:#444a52; --anatomy-faint:#555b63; }
+.m-gold     { --anatomy-paper:#e0b44c; --anatomy-top:#f2cd6c; --anatomy-shade-0:#7d5f1c; --anatomy-shade-1:#977325; --anatomy-shade-2:#b28a30; --anatomy-shade-3:#c9a03d; --anatomy-mid:#7d5f1c; --anatomy-faint:#ffe6a3; }
+.m-brass    { --anatomy-paper:#b89448; --anatomy-top:#caa85c; --anatomy-shade-0:#6a5222; --anatomy-shade-1:#7d622b; --anatomy-shade-2:#927434; --anatomy-shade-3:#a5853e; --anatomy-mid:#5c471d; --anatomy-faint:#e0c47e; }
+.m-copper   { --anatomy-paper:#b5562f; --anatomy-top:#c8663c; --anatomy-shade-0:#5e2a16; --anatomy-shade-1:#73341c; --anatomy-shade-2:#8a4024; --anatomy-shade-3:#a04b29; --anatomy-mid:#5e2a16; --anatomy-faint:#e08a62; }
+.m-tan      { --anatomy-paper:#b99a6b; --anatomy-top:#cbae80; --anatomy-shade-0:#6c5737; --anatomy-shade-1:#806843; --anatomy-shade-2:#94794f; --anatomy-shade-3:#a88b5d; --anatomy-mid:#6c5737; --anatomy-faint:#dcc59c; }
+.m-ivory    { --anatomy-paper:#e4dfd0; --anatomy-top:#efebdd; --anatomy-shade-0:#928d7e; --anatomy-shade-1:#a8a394; --anatomy-shade-2:#bdb8a9; --anatomy-shade-3:#d2cdbf; --anatomy-mid:#8a8576; --anatomy-faint:#fffdf4; }
+.m-bread    { --anatomy-paper:#e9e8e2; --anatomy-top:#f1f0ea; --anatomy-shade-0:#a3a29b; --anatomy-shade-1:#b7b6af; --anatomy-shade-2:#cbcac3; --anatomy-shade-3:#dcdbd4; --anatomy-mid:#98978f; --anatomy-faint:#cfcec7; }
+.m-usb3     { --anatomy-paper:#2563c9; --anatomy-top:#2f73de; --anatomy-shade-0:#143a78; --anatomy-shade-1:#18478f; --anatomy-shade-2:#1d53a7; --anatomy-shade-3:#2159b8; --anatomy-mid:#143a78; --anatomy-faint:#6fa0ee; }
+.m-led0     { --anatomy-paper:#3f7ee8; --anatomy-top:#5c95f2; --anatomy-shade-0:#1d3f80; --anatomy-shade-1:#244e9c; --anatomy-shade-2:#2c5fb9; --anatomy-shade-3:#356fd2; --anatomy-mid:#1d3f80; --led:#4d90ff; }
+.m-led1     { --anatomy-paper:#25a85a; --anatomy-top:#37c06d; --anatomy-shade-0:#0f5229; --anatomy-shade-1:#146634; --anatomy-shade-2:#197b40; --anatomy-shade-3:#1f914c; --anatomy-mid:#0f5229; --led:#35f08a; }
+.m-led2     { --anatomy-paper:#e0b21c; --anatomy-top:#f2c732; --anatomy-shade-0:#7a600a; --anatomy-shade-1:#94750e; --anatomy-shade-2:#ae8a12; --anatomy-shade-3:#c79e17; --anatomy-mid:#7a600a; --led:#ffd83a; }
+.bench .g0 { stop-color:#4d90ff } .bench .g1 { stop-color:#35f08a } .bench .g2 { stop-color:#ffd83a }
+
+.bench .grid { fill:none; stroke:#26463799; stroke-width:.6px }
+.bench .silk text, .bench .silk-pin text { fill:#f2f6f4; font-family:var(--anatomy-mono) }
+.bench .silk-pin text { fill:#fff; font-weight:600 }
+.bench .etch text { fill:#4b5258; font-family:var(--anatomy-mono) }
+.bench .chip-text text { fill:#b9c0c8; font-family:var(--anatomy-mono) }
+.bench .bb-text text { fill:#8a897f; font-family:var(--anatomy-mono) }
+.bench .trace { fill:none; stroke:#2c9c61; stroke-width:.7px }
+.bench .gold-pad { fill:#e2b955 } .bench .drill { fill:#0c1210 } .bench .pin1 { fill:#9aa1a9 }
+.bench .smd { fill:#2b2f33 } .bench .smd.tan { fill:#c3a574 }
+.bench .stamp { fill:none; stroke:#8d959c; stroke-width:.8px }
+.bench .led-act { fill:#f2b23c } .bench .led-link { fill:#46d983 } .bench .led-pwr { fill:#ff5b4d }
+.bench .hole { fill:#4a4a45 } .bench .channel { fill:#cfcec6 }
+.bench .rail-red { fill:none; stroke:#d6453d; stroke-width:1.2px } .bench .rail-blue { fill:none; stroke:#3a6fd1; stroke-width:1.2px }
+.bench .leg { fill:none; stroke:#cfd5da; stroke-width:1px }
+.bench .chip-side { fill:#0d0f11; stroke:#000 } .bench .chip-top { fill:#24272c; stroke:#3b4047 }
+.bench .lead { fill:none; stroke:#aab2ba; stroke-width:1.6px; stroke-linecap:round; stroke-linejoin:round }
+.bench .res-body { fill:none; stroke:#d9bd8c; stroke-width:7px; stroke-linecap:round }
+.bench .res-band { fill:none; stroke-width:7px }
+.bench .buzz-ring { fill:#15171a; stroke:#4a5058 }
+.bench .cable { fill:none; stroke:#1c1f23; stroke-width:8px; stroke-linecap:round }
+.bench .cable-eth-case { fill:none; stroke:#14365f; stroke-width:12px; stroke-linecap:round; stroke-linejoin:round }
+.bench .cable-eth { fill:none; stroke:#2f7fd8; stroke-width:8.5px; stroke-linecap:round; stroke-linejoin:round }
+.bench .eth-flow, .bench .usb-flow { fill:none; stroke:#e9f6ff; stroke-width:2.2px; stroke-linecap:round; stroke-dasharray:2 18; opacity:0; transition:opacity .4s }
+.bench .usb-flow { stroke-width:2.6px }
+.bench .eth-flow[data-on], .bench .usb-flow[data-on] { opacity:.9; animation:bench-flow .9s linear infinite }
+.bench .eth-flow[data-dir="back"], .bench .usb-flow[data-dir="back"] { animation-direction:reverse }
+.m-clear    { --anatomy-paper:#cfdde6; --anatomy-top:#e2edf3; --anatomy-shade-0:#7d93a2; --anatomy-shade-1:#93a8b6; --anatomy-shade-2:#a9bcc8; --anatomy-shade-3:#bfd0da; --anatomy-mid:#6f8594; --anatomy-faint:#f2f8fb; opacity:.94 }
+.m-boot     { --anatomy-paper:#2f7fd8; --anatomy-top:#4a95e6; --anatomy-shade-0:#123c6c; --anatomy-shade-1:#184d8a; --anatomy-shade-2:#1f5ea6; --anatomy-shade-3:#276fc0; --anatomy-mid:#0f3360; --anatomy-faint:#7db6f0; }
+.bench .rj-contacts { fill:#d4a838 }
+.bench .jumper-case { fill:none; stroke:#00000055; stroke-width:5.5px; stroke-linecap:round }
+.bench .jumper { fill:none; stroke-width:3.6px; stroke-linecap:round; opacity:.78; transition:opacity .3s }
+.bench .jumper[data-on] { opacity:1 }
+.bench .w-black { stroke:#33383d } .bench .w-blue { stroke:#3b82f6 } .bench .w-green { stroke:#22c55e } .bench .w-yellow { stroke:#eab308 } .bench .w-orange { stroke:#f97316 }
+.bench .jumper-flow { fill:none; stroke:#fff; stroke-width:1.4px; stroke-linecap:round; stroke-dasharray:3 14; opacity:0 }
+.bench .jumper-flow { transition:opacity .4s }
+.bench .jumper-flow[data-on] { opacity:var(--flow, .8); animation:bench-flow .7s linear infinite }
+@keyframes bench-flow { to { stroke-dashoffset:-17 } }
+.bench .glow, .bench .core { opacity:0; transition:opacity .35s; pointer-events:none }
+.bench .dome { fill:var(--anatomy-top); stroke:var(--anatomy-mid) }
+.bench .core { fill:var(--led) } .bench .glint { fill:#ffffffb0 }
+.bench .wave { fill:none; stroke:#35f08a; stroke-width:1.4px; opacity:0 }
+.bench .waves[data-state="on"] .wave { animation:bench-wave 1.2s ease-out infinite }
+.bench .waves[data-state="on"] .wave:nth-child(2) { animation-delay:.2s } .bench .waves[data-state="on"] .wave:nth-child(3) { animation-delay:.4s }
+.bench .waves[data-state="off"] .wave:first-child { stroke:#ff5b6b; stroke-width:3px; opacity:1 }
+@keyframes bench-wave { 0% { opacity:.9 } 100% { opacity:0 } }
+.bench .tag rect { fill:#0c1512e6; stroke:#3b6a54; transition:fill .35s, stroke .35s } .bench .tag path { stroke:#3b6a54; fill:none } .bench .tag circle { fill:#6ce09c }
+.bench .tag text { fill:#e8fff2; font:600 11px var(--anatomy-mono) } .bench .tag .tag-pin { fill:#8fb8a3; font-size:9px }
+.bench .tag[data-fail] rect { fill:#b3261e; stroke:#ff8a80 } .bench .tag[data-fail] text { fill:#fff }
+.bench .alarm { opacity:0; transition:opacity .4s; fill:none; stroke:#ff5a4f; stroke-width:2.5px; pointer-events:none }
+.bench .alarm[data-fail] { opacity:1; animation:bench-alarm 1s ease-in-out infinite alternate }
+@keyframes bench-alarm { from { opacity:.35 } to { opacity:1 } }
+@media (prefers-reduced-motion: reduce) { .bench .jumper-flow, .bench .wave, .bench .alarm, .bench .eth-flow, .bench .usb-flow { animation:none !important } }
+.bench { background:#0d1713; }

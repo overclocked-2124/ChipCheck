@@ -1,0 +1,7 @@
+node_modules/
+.next/
+*.tsbuildinfo
+next-env.d.ts
+.env*.local
+# the repo root ignores lib/ (Python); this folder is source
+!lib/
