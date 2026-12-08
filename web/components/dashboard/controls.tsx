@@ -1,12 +1,12 @@
 "use client";
 
 import { useState } from "react";
-import { RiPauseFill, RiPlayFill, RiStopFill } from "@remixicon/react";
+import { RiPlayFill, RiStopFill } from "@remixicon/react";
 import { Button } from "@/components/base/buttons/button";
 import { Meter } from "@/components/base/meter/meter";
 import { NumberField } from "@/components/base/number-field/number-field";
 import { SegmentedControl, SegmentedControlItem } from "@/components/base/segmented-control/segmented-control";
-import { counts, type Campaign, type Planner, type StartRequest, type Trial } from "@/lib/contract";
+import { ACTIVE, counts, type Campaign, type Mode, type Planner, type StartRequest, type Trial } from "@/lib/contract";
 import type { Command } from "@/lib/source";
 import { PieChart } from "@mui/x-charts/PieChart";
 import { C } from "@/components/charts/chart-theme";
@@ -16,16 +16,18 @@ interface Props {
   campaign: Campaign | null;
   trials: Trial[];
   ready: boolean;
+  piAvailable: boolean;
   onStart: (request: StartRequest) => void;
   onCommand: (action: Command) => void;
 }
 
-export function Controls({ campaign, trials, ready, onStart, onCommand }: Props) {
+export function Controls({ campaign, trials, ready, piAvailable, onStart, onCommand }: Props) {
   const [planner, setPlanner] = useState<Planner>("tpe");
-  const [budget, setBudget] = useState(100);
+  const [budget, setBudget] = useState(60);
+  const [mode, setMode] = useState<Mode>("simulator");
   const [seed, setSeed] = useState(42);
   const status = campaign?.status ?? "idle";
-  const active = status === "running" || status === "paused";
+  const active = ACTIVE.includes(status);
   const done = counts(trials.filter((t) => t.phase !== "boundary")).done;
   const probes = counts(trials).done - done;
   const total = campaign?.budget ?? budget;
@@ -33,6 +35,20 @@ export function Controls({ campaign, trials, ready, onStart, onCommand }: Props)
 
   return (
     <Panel title="Campaign">
+      <div className="flex flex-col gap-1">
+        <span className="text-body-medium">Run on</span>
+        <SegmentedControl
+          aria-label="Run on"
+          className="self-start"
+          isDisabled={active}
+          selectedKeys={[mode]}
+          onSelectionChange={(keys) => setMode([...keys][0] as Mode)}
+        >
+          <SegmentedControlItem id="simulator">Simulator</SegmentedControlItem>
+          <SegmentedControlItem id="pi" isDisabled={!piAvailable}>Raspberry Pi</SegmentedControlItem>
+        </SegmentedControl>
+        {!piAvailable && <span className="text-caption-1-medium text-text-secondary">The Raspberry Pi needs the backend and a reachable Pi.</span>}
+      </div>
       <div className="flex flex-col gap-1">
         <span className="text-body-medium">Planner</span>
         <SegmentedControl
@@ -52,19 +68,17 @@ export function Controls({ campaign, trials, ready, onStart, onCommand }: Props)
       </div>
       <div className="flex flex-wrap gap-2">
         {!active && (
-          <Button leadingIcon={RiPlayFill} disabled={!ready || !valid} onClick={() => onStart({ planner, budget, seed })}>
+          <Button leadingIcon={RiPlayFill} disabled={!ready || !valid} onClick={() => onStart({ planner, budget, seed, mode: piAvailable ? mode : "simulator" })}>
             Start campaign
           </Button>
         )}
-        {status === "running" && <Button variant="secondary" leadingIcon={RiPauseFill} onClick={() => onCommand("pause")}>Pause</Button>}
-        {status === "paused" && <Button leadingIcon={RiPlayFill} onClick={() => onCommand("resume")}>Resume</Button>}
-        {active && <Button variant="danger" leadingIcon={RiStopFill} onClick={() => onCommand("stop")}>Stop</Button>}
+        {active && <Button variant="danger" leadingIcon={RiStopFill} disabled={status === "stopping"} onClick={() => onCommand("stop")}>{status === "stopping" ? "Stopping" : "Stop"}</Button>}
       </div>
       <Meter label="Budget used" value={done} maxValue={total} valueLabel={`${done} of ${total}`} />
       {done + probes > 0 && <Spend trials={trials} />}
       {campaign && (
         <p className="text-caption-1-medium text-text-secondary">
-          Status: {status}{probes > 0 && `. Plus ${probes} edge probes, which are outside the budget.`}
+          {campaign.mode === "pi" ? "On the Raspberry Pi" : "On the simulator"}, {status}.{probes > 0 && ` Plus ${probes} edge probes, which are outside the budget.`}
         </p>
       )}
     </Panel>

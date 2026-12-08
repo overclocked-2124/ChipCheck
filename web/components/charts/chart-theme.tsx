@@ -2,9 +2,14 @@
 
 import { useSyncExternalStore, type ReactNode } from "react";
 import { ThemeProvider, createTheme } from "@mui/material/styles";
+import { LicenseInfo } from "@mui/x-license";
+
+// Heatmap is MUI X Pro and radial bars are Premium. Without a key they draw a watermark.
+if (process.env.NEXT_PUBLIC_MUI_X_LICENSE_KEY) LicenseInfo.setLicenseKey(process.env.NEXT_PUBLIC_MUI_X_LICENSE_KEY);
 
 // MUI X Charts draw with these. Series colours are BoardUI tokens, so they follow light and dark.
 export const C = {
+  probe: "var(--color-text-tertiary)",
   fail: "var(--color-text-error-primary)",
   pass: "var(--color-foreground-icon-tertiary)",
   accent: "var(--color-accent-500)",

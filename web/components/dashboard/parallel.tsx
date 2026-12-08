@@ -1,20 +1,21 @@
 "use client";
 
 import { useState } from "react";
-import { CHANNELS, V_MAX, type Trial } from "@/lib/contract";
+import { CHANNELS, V_MAX, type Region, type Trial } from "@/lib/contract";
 import { isFail, isJudged, windows } from "@/lib/stats";
 import { Panel } from "./panel";
 
-const W = 560, H = 300, T = 28, B = 26, PAD = 70;
+const W = 900, H = 300, T = 28, B = 26, PAD = 70;
 const ax = (i: number) => PAD + (i * (W - 2 * PAD)) / (CHANNELS.length - 1);
 const yv = (v: number) => H - B - (v / V_MAX) * (H - T - B);
 
 // Parallel coordinates: every test is one line through the three LED levels it used.
 // Failing lines all thread the same gap on each axis, which is the fault region seen in 2D.
-export function Parallel({ trials, selected, onSelect }: { trials: Trial[]; selected: Trial | undefined; onSelect: (id: number) => void }) {
+export function Parallel({ trials, regions, selected, onSelect }: { trials: Trial[]; regions: Region[]; selected: Trial | undefined; onSelect: (id: number) => void }) {
   const [hover, setHover] = useState<Trial | null>(null);
   const tests = trials.filter((t) => isJudged(t) && t.phase !== "boundary");
-  const found = windows(trials);
+  const probes = trials.filter((t) => isJudged(t) && t.phase === "boundary");
+  const found = windows(trials, regions);
   const path = (t: Trial) => CHANNELS.map((c, i) => `${i ? "L" : "M"}${ax(i)} ${yv(t.requested[c.key]).toFixed(1)}`).join("");
   const focus = hover ?? selected;
   const ordered = [...tests.filter((t) => !isFail(t)), ...tests.filter(isFail)];
@@ -26,6 +27,7 @@ export function Parallel({ trials, selected, onSelect }: { trials: Trial[]; sele
         <div className="flex gap-4 text-caption-1-medium text-text-secondary">
           <span className="flex items-center gap-1.5"><span className="h-0.5 w-4 bg-foreground-icon-tertiary" />Pass</span>
           <span className="flex items-center gap-1.5"><span className="h-0.5 w-4 bg-text-error-primary" />Failure</span>
+          <span className="flex items-center gap-1.5"><span className="h-px w-4 bg-text-tertiary" />Edge probe</span>
         </div>
       }
     >
@@ -44,6 +46,9 @@ export function Parallel({ trials, selected, onSelect }: { trials: Trial[]; sele
             </g>
           );
         })}
+        {probes.map((t) => (
+          <path key={`p${t.id}`} d={path(t)} fill="none" strokeWidth={0.6} strokeOpacity={focus ? 0.06 : 0.25} pointerEvents="none" style={{ stroke: isFail(t) ? "var(--color-text-error-primary)" : "var(--color-text-tertiary)" }} />
+        ))}
         {ordered.map((t) => (
           <path
             key={t.id} d={path(t)} fill="none" onPointerEnter={() => setHover(t)} onClick={() => onSelect(t.id)} className="cursor-pointer"

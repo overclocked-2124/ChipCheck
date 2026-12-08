@@ -1,7 +1,10 @@
 // Every number on the dashboard is derived here, from the trials alone.
-import { CHANNELS, toDuty, type ChannelKey, type Trial } from "./contract.ts";
+import { CHANNELS, toDuty, type ChannelKey, type Region, type Trial } from "./contract.ts";
 
-export const REPLAYS = 5; // backend confirmation_replays
+export const REPLAYS = 3; // backend default confirmation_replays
+export const EDGES = CHANNELS.length * 2;
+// Below this many random tests a failure share or coverage figure says nothing.
+export const MIN_RANDOM = 10;
 export const exploreCount = (budget: number) => Math.max(3, Math.floor(budget * 0.25));
 export const BINS = 4; // coverage grid per pin
 
@@ -28,9 +31,25 @@ export interface Window {
   probed: boolean; // false while only the anchor itself has been tried on this pin
 }
 
-/** The failing interval of each pin through the first failure found. */
-export function windows(trials: Trial[]): Window[] {
-  const anchor = trials.find((t) => isSearch(t) && isFail(t));
+export const anchorOf = (trials: Trial[]) => trials.find((t) => isSearch(t) && isFail(t));
+
+/** Which pin an edge probe moves away from the anchor, or -1. */
+export function probeAxis(t: Trial, anchor: Trial | undefined) {
+  if (!anchor || t.phase !== "boundary") return -1;
+  const moved = CHANNELS.map((c, i) => (toDuty(t.requested[c.key]) !== toDuty(anchor.requested[c.key]) ? i : -1)).filter((i) => i >= 0);
+  return moved.length === 1 ? moved[0] : -1;
+}
+
+/**
+ * The failing interval of each pin through the first failure found. Once the backend reports
+ * its localized region, that is the answer; until then the window is estimated from the probes.
+ */
+export function windows(trials: Trial[], regions: Region[] = []): Window[] {
+  if (regions.length) {
+    const r = regions[0];
+    return CHANNELS.map(({ key }) => ({ key, low: r[key].low, high: r[key].high, lowMeasured: true, highMeasured: true, probed: true }));
+  }
+  const anchor = anchorOf(trials);
   if (!anchor) return [];
   return CHANNELS.map(({ key }) => {
     const line = trials.filter((t) => isJudged(t) && CHANNELS.every((o) => o.key === key || toDuty(t.requested[o.key]) === toDuty(anchor.requested[o.key])));
@@ -50,7 +69,7 @@ export function coverageCurve(search: Trial[]) {
   return search.map((t) => seen.add(CHANNELS.map((c) => cell(t.requested[c.key])).join()).size);
 }
 
-export function stats(trials: Trial[]) {
+export function stats(trials: Trial[], regions: Region[] = []) {
   const search = trials.filter((t) => isSearch(t) && isJudged(t));
   const failures = search.filter(isFail);
   let found = 0;
@@ -79,6 +98,7 @@ export function stats(trials: Trial[]) {
     cells: BINS ** CHANNELS.length,
     phases,
     discarded: trials.filter((t) => t.outcome !== null && !isJudged(t)).length,
-    windows: windows(trials),
+    windows: windows(trials, regions),
+    final: regions.length > 0,
   };
 }

@@ -3,7 +3,7 @@
 import { LineChart } from "@mui/x-charts/LineChart";
 import { ChartsReferenceLine } from "@mui/x-charts/ChartsReferenceLine";
 import type { Trial } from "@/lib/contract";
-import { stats } from "@/lib/stats";
+import { MIN_RANDOM, stats } from "@/lib/stats";
 import { C, chartSx } from "@/components/charts/chart-theme";
 import { Panel } from "./panel";
 
@@ -11,6 +11,8 @@ import { Panel } from "./panel";
 // pulls above the dashed line once exploration ends.
 export function Pace({ trials, budget, animate }: { trials: Trial[]; budget: number; animate: boolean }) {
   const s = stats(trials);
+  // With single-region search there are only a handful of search tests; the pace says nothing then.
+  if (s.search < MIN_RANDOM) return null;
   const ids = s.cumulative.map((p) => p.id);
   const pace = s.rate === null ? [] : s.cumulative.map((_, i) => +(s.rate! * (i + 1)).toFixed(2));
   return (

@@ -1,17 +1,20 @@
 "use client";
 
-import { CHANNELS, V_MAX, type Trial } from "@/lib/contract";
-import { isFail, isJudged, isSearch, stats } from "@/lib/stats";
+import { CHANNELS, V_MAX, type Region, type Trial } from "@/lib/contract";
+import { anchorOf, isFail, isJudged, isSearch, probeAxis, stats } from "@/lib/stats";
 import { cx } from "@/utils/cx";
 import { Panel } from "./panel";
 
-export function FaultWindow({ trials, selected }: { trials: Trial[]; selected: Trial | undefined }) {
-  const { windows } = stats(trials);
+export function FaultWindow({ trials, regions, selected }: { trials: Trial[]; regions: Region[]; selected: Trial | undefined }) {
+  const { windows, final } = stats(trials, regions);
+  const anchor = anchorOf(trials);
+  // An edge probe moves one LED with the others held, so it is drawn only on that LED's row.
+  const probes = trials.filter((t) => isJudged(t) && t.phase === "boundary").map((t) => ({ t, axis: probeAxis(t, anchor) }));
   const pct = (v: number) => `${(v / V_MAX) * 100}%`;
   const search = trials.filter((t) => isSearch(t) && isJudged(t));
   return (
     <Panel
-      title="Which levels break the buzzer"
+      title="Which levels turn the output LED off"
       action={
         <div className="flex flex-wrap gap-4 text-caption-1-medium text-text-secondary">
           <span className="flex items-center gap-1.5"><span className="h-3 w-0.5 bg-foreground-icon-tertiary" />Passed (top)</span>
@@ -37,6 +40,9 @@ export function FaultWindow({ trials, selected }: { trials: Trial[]; selected: T
                     style={{ left: pct(w.low), width: pct(w.high - w.low), borderLeftStyle: w.lowMeasured ? "solid" : "dashed", borderRightStyle: w.highMeasured ? "solid" : "dashed", background: "color-mix(in srgb, var(--color-text-error-primary) 16%, transparent)" }}
                   />
                 )}
+                {probes.filter((p) => p.axis === CHANNELS.indexOf(channel)).map(({ t }) => (
+                  <span key={`p${t.id}`} className={cx("absolute h-2 w-px", isFail(t) ? "bottom-2 bg-text-error-primary" : "top-2 bg-foreground-icon-tertiary")} style={{ left: pct(t.requested[channel.key]), opacity: 0.55 }} />
+                ))}
                 {search.map((t) => (
                   <span key={t.id} className={cx("absolute h-3 w-0.5 animate-tick rounded-full", isFail(t) ? "bottom-1.5 bg-text-error-primary" : "top-1.5 bg-foreground-icon-tertiary")} style={{ left: pct(t.requested[channel.key]) }} />
                 ))}
@@ -50,7 +56,7 @@ export function FaultWindow({ trials, selected }: { trials: Trial[]; selected: T
         })}
       </ul>
       <p className="text-caption-1-medium text-text-secondary">
-        Levels run from 0 to {V_MAX} V on the contract scale. Ranges hold the other two pins at the first failing test; ~ marks an edge not yet bracketed by a pass. The black line is the test shown on the bench.
+        Levels run from 0 to {V_MAX} V on the contract scale. Tall ticks are search tests, short ticks edge probes. {final ? "Ranges are the final localized region of the run." : "Ranges hold the other LEDs at the first failing test; ~ marks an edge not yet bracketed by a pass."} The black line is the test shown on the bench.
       </p>
     </Panel>
   );

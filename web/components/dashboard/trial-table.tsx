@@ -23,6 +23,7 @@ export function TrialTable({ trials, onSelect }: { trials: Trial[]; onSelect: (i
             <TableColumn isRowHeader>Test</TableColumn>
             {CHANNELS.map((c) => <TableColumn key={c.key}>{c.label} (V)</TableColumn>)}
             <TableColumn>Phase</TableColumn>
+            <TableColumn>Output LED</TableColumn>
             <TableColumn>Outcome</TableColumn>
           </TableHeader>
           <TableBody>
@@ -31,6 +32,7 @@ export function TrialTable({ trials, onSelect }: { trials: Trial[]; onSelect: (i
                 <TableCell className="tabular-nums">{t.id}</TableCell>
                 {CHANNELS.map((c) => <TableCell key={c.key} className="tabular-nums">{t.requested[c.key].toFixed(2)}</TableCell>)}
                 <TableCell>{PHASES.find(([id]) => id === t.phase)?.[1]}</TableCell>
+                <TableCell>{t.output_working === null ? "n/a" : t.output_working ? "Lit" : "Dark"}</TableCell>
                 <TableCell><OutcomeChip outcome={t.outcome} /></TableCell>
               </TableRow>
             ))}

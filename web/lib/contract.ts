@@ -1,72 +1,88 @@
-// The agreement between this website and the (not yet built) FastAPI backend.
-// Names follow chipcheck/models.py and contracts/raspi_pins.yaml.
-//
-//   POST /api/campaigns                      body: StartRequest
-//   POST /api/campaigns/{id}/{pause|resume|stop}
-//   WS   /ws                                 server sends ServerEvent; the first one is a snapshot
+// The website's view of the laptop FastAPI backend (backend/app.py) and contracts/nano_5led.yaml.
+// Four PWM inputs on the Nano drive LEDs; a fifth LED on D10 is the output under test.
+// The website polls the backend; lib/source.ts turns the replies into the events below.
 
 export const V_MAX = 3.3;
 
+// LED colours are this drawing's choice; the backend only knows led1..led4.
 export const CHANNELS = [
-  { key: "led1_voltage", name: "Blue", label: "LED 1", pin: "D3", color: "var(--color-chart-6)", tone: "text-chart-6" },
-  { key: "led2_voltage", name: "Green", label: "LED 2", pin: "D5", color: "var(--color-chart-7)", tone: "text-chart-7" },
-  { key: "led3_voltage", name: "Yellow", label: "LED 3", pin: "D6", color: "var(--color-chart-8)", tone: "text-chart-8" },
+  { key: "led1", name: "Blue", label: "LED 1", pin: "D3", color: "var(--color-chart-6)", tone: "text-chart-6" },
+  { key: "led2", name: "Green", label: "LED 2", pin: "D5", color: "var(--color-chart-7)", tone: "text-chart-7" },
+  { key: "led3", name: "Yellow", label: "LED 3", pin: "D6", color: "var(--color-chart-8)", tone: "text-chart-8" },
+  { key: "led4", name: "Purple", label: "LED 4", pin: "D9", color: "var(--color-chart-5)", tone: "text-chart-5" },
 ] as const;
-export const BUZZER_PIN = "D9";
+export const OUTPUT = { key: "output_working", name: "Output", label: "Output LED", pin: "D10" } as const;
 
 export type ChannelKey = (typeof CHANNELS)[number]["key"];
 export type Voltages = Record<ChannelKey, number>;
 export type Planner = "tpe" | "random";
+export type Mode = "simulator" | "pi";
 export type Phase = "exploration" | "discovery" | "confirmation" | "boundary";
 export type Outcome = "PASS" | "DUT_FAILURE" | "INVALID_EXPERIMENT" | "INCONCLUSIVE" | "SAFETY_ABORT";
-export type CampaignStatus = "idle" | "running" | "paused" | "completed" | "stopped" | "error";
+export type CampaignStatus = "idle" | "running" | "stopping" | "completed" | "stopped" | "failed";
 export type Link = "connected" | "disconnected" | "unknown";
 
 export interface Trial {
-  id: number;
+  id: number; // backend experiment_id; it skips numbers for rejected proposals
   phase: Phase;
   requested: Voltages;
   applied: Voltages | null; // null until the bench reports back
-  buzzer_working: boolean | null;
+  output_working: boolean | null; // the D10 LED lit (pass) or dark (fail)
   outcome: Outcome | null; // null while running
   timestamp: string;
 }
 
-export interface StartRequest { planner: Planner; budget: number; seed: number }
-export interface Campaign extends StartRequest { id: string; status: CampaignStatus; error?: string }
+export interface Range { low: number; high: number }
+export type Region = Record<ChannelKey, Range>;
+
+export interface StartRequest { planner: Planner; budget: number; seed: number; mode: Mode }
+export interface Campaign extends StartRequest {
+  id: string;
+  status: CampaignStatus;
+  replays: number; // confirmation_replays
+  regions: Region[]; // backend localized_regions, filled in as edges are measured
+  error?: string;
+}
 export interface Devices { backend: Link; pi: Link; nano: Link }
+export type Pins = Partial<Record<ChannelKey | "output_working", string>>;
 
 export type ServerEvent =
   | { type: "snapshot"; campaign: Campaign | null; trials: Trial[]; devices: Devices }
   | { type: "campaign"; campaign: Campaign }
-  | { type: "trial"; trial: Trial } // sent when proposed, then again with the result
-  | { type: "devices"; devices: Devices }
-  | { type: "link"; backend: Link }; // raised by the website itself, never sent by the server
+  | { type: "trial"; trial: Trial } // sent when a test starts (Pi only), then again with the result
+  | { type: "devices"; devices: Devices; pins?: Pins }
+  | { type: "link"; backend: Link }; // raised by the website itself
 
-export interface State { loaded: boolean; campaign: Campaign | null; trials: Trial[]; devices: Devices }
+export interface State { loaded: boolean; campaign: Campaign | null; trials: Trial[]; devices: Devices; pins: Pins }
 
 export const initialState: State = {
   loaded: false,
   campaign: null,
   trials: [],
   devices: { backend: "unknown", pi: "unknown", nano: "unknown" },
+  pins: {},
 };
+
+export const ACTIVE: CampaignStatus[] = ["running", "stopping"];
 
 export function reduce(state: State, event: ServerEvent): State {
   switch (event.type) {
     case "snapshot":
-      return { loaded: true, campaign: event.campaign, trials: event.trials, devices: event.devices };
+      return { ...state, loaded: true, campaign: event.campaign, trials: event.trials, devices: event.devices };
     case "campaign": {
       const isNew = event.campaign.id !== state.campaign?.id;
       return { ...state, loaded: true, campaign: event.campaign, trials: isNew ? [] : state.trials };
     }
     case "trial": {
       const i = state.trials.findIndex((t) => t.id === event.trial.id);
-      const trials = i < 0 ? [...state.trials, event.trial] : state.trials.with(i, event.trial);
+      if (i >= 0) return { ...state, trials: state.trials.with(i, event.trial) };
+      // Keep id order even if a result arrives after a later in-flight test.
+      const trials = [...state.trials, event.trial];
+      if (trials.length > 1 && trials.at(-2)!.id > event.trial.id) trials.sort((a, b) => a.id - b.id);
       return { ...state, trials };
     }
     case "devices":
-      return { ...state, loaded: true, devices: { ...event.devices, backend: "connected" } };
+      return { ...state, loaded: true, devices: { ...event.devices, backend: "connected" }, pins: event.pins ?? state.pins };
     case "link":
       return {
         ...state,

@@ -24,4 +24,4 @@ Upgrade reminders emitted by this project's installed Next.js CLI during `next d
 
 <!-- END:nextjs-agent-upgrade -->
 - The bench drawing (`components/bench`) is the one exception to semantic tokens: its colours are the physical materials.
-- Charts use MUI X Charts Community (`@mui/x-charts`, MIT), themed through `components/charts/chart-theme.tsx` with BoardUI tokens. Pro and Premium charts (heatmap, funnel, sankey) need a paid licence, so those are hand-built in SVG.
+- Charts use MUI X Charts, themed through `components/charts/chart-theme.tsx` with BoardUI tokens. The heatmap (Pro) and radial bar (Premium) charts show a watermark unless `NEXT_PUBLIC_MUI_X_LICENSE_KEY` is set.

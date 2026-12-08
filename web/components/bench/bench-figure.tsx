@@ -5,16 +5,18 @@ import { Button } from "@/components/base/buttons/button";
 import { Chip } from "@/components/base/badges/chip";
 import { SegmentedControl, SegmentedControlItem } from "@/components/base/segmented-control/segmented-control";
 import { OutcomeChip } from "@/components/dashboard/outcome-chip";
-import { BUZZER_PIN, CHANNELS, V_MAX, pinVolts, toDuty, type Trial } from "@/lib/contract";
+import { CHANNELS, OUTPUT, V_MAX, pinVolts, toDuty, type Trial } from "@/lib/contract";
 import { buildScene } from "./scene";
 import "../iso/iso.css";
 import "./materials.css";
 
-type View = "signals" | "path" | "bench" | "nano" | "pi";
-const VIEWS: [View, string][] = [["signals", "Signals"], ["path", "Data path"], ["bench", "Whole bench"], ["nano", "Nano"], ["pi", "Pi 4"]];
+type View = "signals" | "bench" | "laptop" | "nano" | "pi";
+const VIEWS: [View, string][] = [["signals", "Signals"], ["bench", "Whole setup"], ["laptop", "Laptop link"], ["nano", "Nano"], ["pi", "Pi 4"]];
 
-export function BenchFigure({ trial, replaying, onLive }: { trial: Trial | undefined; replaying: boolean; onLive: () => void }) {
+export function BenchFigure({ trial, replaying, running, onLive }: { trial: Trial | undefined; replaying: boolean; running: boolean; onLive: () => void }) {
   const scene = useMemo(buildScene, []);
+  // A stable object: React 19 writes innerHTML again whenever this identity changes, which would reset the drawing.
+  const markup = useMemo(() => ({ __html: scene.svg }), [scene]);
   const root = useRef<HTMLDivElement>(null);
   const [view, setView] = useState<View>("signals");
 
@@ -50,17 +52,17 @@ export function BenchFigure({ trial, replaying, onLive }: { trial: Trial | undef
       all(`[data-core="${n}"]`).forEach((e) => (e.style.opacity = String(level)));
       all(`[data-wire="led${n}"], [data-flow="led${n}"]`).forEach((e) => e.toggleAttribute("data-on", level > 0));
     });
-    all(`[data-wire="buzz"], [data-flow="buzz"]`).forEach((e) => e.toggleAttribute("data-on", trial?.buzzer_working === true));
-    const silent = trial?.buzzer_working === false;
-    all('[data-value="buzz"]').forEach((e) => (e.textContent = silent ? "SILENT" : trial?.buzzer_working ? "sounds" : "waiting"));
-    all('[data-tag="buzz"], [data-alarm]').forEach((e) => e.toggleAttribute("data-fail", silent));
+    // The output LED is lit on a pass and dark on a fail.
+    const lit = trial?.output_working === true, dark = trial?.output_working === false;
+    all(`[data-wire="out"], [data-flow="out"]`).forEach((e) => e.toggleAttribute("data-on", lit));
+    all('[data-glow="out"], [data-core="out"]').forEach((e) => (e.style.opacity = lit ? "1" : "0"));
+    all('[data-value="out"]').forEach((e) => (e.textContent = dark ? "DARK" : lit ? "lit" : "waiting"));
+    all('[data-tag="out"], [data-alarm]').forEach((e) => e.toggleAttribute("data-fail", dark));
     // The command goes laptop -> Pi -> Nano while a test runs; the verdict comes back the same way.
-    const inFlight = Boolean(trial && trial.outcome === null), back = Boolean(trial && trial.outcome !== null && trial.buzzer_working !== null);
+    const inFlight = Boolean(trial && trial.outcome === null), back = running && !inFlight && trial?.output_working != null;
     all('[data-flow="eth"], [data-flow="usb"]').forEach((e) => { e.toggleAttribute("data-on", inFlight || back); e.setAttribute("data-dir", inFlight ? "out" : "back"); });
-    all('[data-value="eth"]').forEach((e) => (e.textContent = inFlight ? `test ${trial!.id} out` : back ? "result back" : "to laptop"));
-    all("[data-waves]").forEach((e) =>
-      e.setAttribute("data-state", trial?.buzzer_working === true ? "on" : trial?.buzzer_working === false ? "off" : "idle"));
-  }, [trial, scene]);
+    all('[data-value="eth"]').forEach((e) => (e.textContent = inFlight ? `test ${trial!.id} out` : back ? "result back" : "idle"));
+  }, [trial, running, scene]);
 
   return (
     <section className="flex min-w-0 flex-col overflow-hidden rounded-3xl border border-border-button-default bg-background-primary-default">
@@ -76,15 +78,15 @@ export function BenchFigure({ trial, replaying, onLive }: { trial: Trial | undef
       </header>
 
       <div className="relative">
-        <div ref={root} className="bench iso" dangerouslySetInnerHTML={{ __html: scene.svg }} />
-        {trial?.buzzer_working != null && (
-          <p key={`${trial.id}-${trial.buzzer_working}`} role="status" className={`animate-verdict absolute top-3 left-3 rounded-xl px-3 py-1.5 text-headline-medium text-text-white shadow-lg ${trial.buzzer_working ? "bg-accent-600" : "bg-text-error-primary"}`}>
-            {trial.buzzer_working ? "Pass: buzzer sounds" : "Fail: buzzer silent"}
+        <div ref={root} className="bench iso" dangerouslySetInnerHTML={markup} />
+        {trial?.output_working != null && (
+          <p key={`${trial.id}-${trial.output_working}`} role="status" className={`animate-verdict absolute top-3 left-3 rounded-xl px-3 py-1.5 text-headline-medium text-text-white shadow-lg ${trial.output_working ? "bg-accent-600" : "bg-text-error-primary"}`}>
+            {trial.output_working ? "Pass: output LED lit" : "Fail: output LED dark"}
           </p>
         )}
       </div>
 
-      <ul className="grid grid-cols-2 gap-px bg-border-table md:grid-cols-4">
+      <ul className="grid grid-cols-2 gap-px bg-border-table md:grid-cols-5">
         {CHANNELS.map((channel) => {
           const volts = trial?.requested[channel.key];
           const duty = volts === undefined ? 0 : toDuty(volts);
@@ -106,14 +108,14 @@ export function BenchFigure({ trial, replaying, onLive }: { trial: Trial | undef
             </li>
           );
         })}
-        <li className="bg-background-primary-default p-4">
+        <li className="col-span-2 bg-background-primary-default p-4 md:col-span-1">
           <p className="flex items-center gap-2 text-caption-1-medium text-text-secondary">
-            Buzzer <Chip variant="caption" color="neutral" className="font-mono">{BUZZER_PIN}</Chip>
+            {OUTPUT.label} <Chip variant="caption" color="neutral" className="font-mono">{OUTPUT.pin}</Chip>
           </p>
-          <p className={`text-title-2-medium transition-colors duration-300 ${trial?.buzzer_working === false ? "text-text-error-primary" : ""}`}>
-            {trial?.buzzer_working === true ? "Working" : trial?.buzzer_working === false ? "Silent" : "Waiting"}
+          <p className={`text-title-2-medium transition-colors duration-300 ${trial?.output_working === false ? "text-text-error-primary" : ""}`}>
+            {trial?.output_working === true ? "Lit" : trial?.output_working === false ? "Dark" : "Waiting"}
           </p>
-          <p className="text-caption-1-medium text-text-secondary">LED levels are on the 3.3 V contract scale</p>
+          <p className="text-caption-1-medium text-text-secondary">Lit is a pass. LED levels are on the 3.3 V scale.</p>
         </li>
       </ul>
     </section>

@@ -19,9 +19,12 @@ const ROW = { a: 12.7, b: 15.24, c: 17.78, f: 30.48, g: 33.02, h: 35.56, i: 38.1
 const BB_TOP = 8.5;
 const NANO = { x: BB.x, y: ROW.c - 1.27, z: BB_TOP + 2.4 };
 const NANO_TOP = NANO.z + 1.6;
-const LED_COLS = [16, 20, 24];
-const LED_PINS = ["D3", "D5", "D6"];
-const BUZZ = { x: col(28) + 1, y: ROW.i };
+const LED_COLS = [16, 19, 22, 25]; // inputs on D3, D5, D6, D9
+const LED_PINS = ["D3", "D5", "D6", "D9"];
+const OUT_COL = 28; // the output LED on D10
+// Laptop behind the bench, drawn at about 55% of real size so the bench stays the subject. Lid tilted back 15 degrees.
+const K = 0.56;
+const LAP = { x: 18, y: -170, w: 300 * K, d: 210 * K, z: -3, h: 10, lid: 200 * K, tilt: (15 * Math.PI) / 180, t: 4 };
 
 const mm = (p: Point3): Point3 => [p[0] * S, p[1] * S, p[2] * S];
 
@@ -184,13 +187,51 @@ export function buildScene() {
   const usbNano = box("plastic", nx - 10.5, ny + 5, 9, 8.5, nz - 0.4, 4.8, 1.6).svg;
   const usbCable = curve([97.3, 29, top + 11.7], [nx - 10.5, ny + 9.2, nz + 2], 9, "cable");
   const ez = top + 7;
-  const ethRoute = `M${pt(99.5, 10.2, ez)}C${pt(105, 10.2, ez)} ${pt(104, 10, 1.6)} ${pt(104, 4, 1.6)}L${pt(104, -9, 1.6)}C${pt(104, -13, 1.6)} ${pt(104, -14, 0)} ${pt(104, -14.6, -16)}`;
+  const ethRoute = `M${pt(99.5, 10.2, ez)}C${pt(105, 10.2, ez)} ${pt(104, 10, 1.6)} ${pt(104, 4, 1.6)}L${pt(104, -9, 1.6)}C${pt(104, -12, 1.6)} ${pt(104, -13.5, 0.6)} ${pt(104, -14, 0)}`;
   let eth = box("clear", 88, 6, 6, 8.4, top + 2.8, 8.2, 0.6, flat(89, 7.6, 4.5, 5.2, top + 11, "rj-contacts")).svg;
   eth += box("boot", 94, 7, 5.5, 6.4, top + 3.8, 6.4, 1.4).svg;
   eth += `<path class="cable-eth-case" d="${ethRoute}"/><path class="cable-eth" data-wire="eth" d="${ethRoute}"/><path class="eth-flow" data-flow="eth" d="${ethRoute}"/>`;
   const usbFlow = curve([97.3, 29, top + 11.7], [nx - 10.5, ny + 9.2, nz + 2], 9, "usb-flow", 'data-flow="usb"');
 
-  // ---- jumpers from the Nano pins to the LEDs and buzzer ----
+  // ---- laptop: runs the planner and this website, linked to the Pi by Ethernet ----
+  const lapTop = LAP.z + LAP.h;
+  let keys = "";
+  const key = (cx: number, cy: number, w: number, d: number, cls: string) => flat(LAP.x + cx * K, LAP.y + cy * K, w * K, d * K, lapTop, cls);
+  for (let r = 0; r < 5; r++) for (let c = 0; c < 14; c++) keys += key(28 + c * 17.5, 16 + r * 17, 15, 14.5, "key");
+  keys += key(28 + 4 * 17.5, 16 + 5 * 17, 6 * 17.5 - 2.5, 14.5, "key") + key(105, 125, 90, 62, "trackpad");
+  let laptop = box("alu", LAP.x, LAP.y, LAP.w, LAP.d, LAP.z, LAP.h, 4, keys).svg;
+  // Ethernet port and plug on the right side of the base.
+  const PORT_Y = LAP.y + LAP.d * 0.55, side = LAP.x + LAP.w;
+  const port = `M${pt(side + 0.05, PORT_Y, LAP.z + 1)}L${pt(side + 0.05, PORT_Y + 13, LAP.z + 1)}L${pt(side + 0.05, PORT_Y + 13, LAP.z + 9)}L${pt(side + 0.05, PORT_Y, LAP.z + 9)}Z`;
+  laptop += `<path class="lap-port" d="${port}"/>`;
+  laptop += box("clear", side, PORT_Y + 0.5, 6, 12, LAP.z + 1.5, 7, 0.6).svg + box("boot", side + 6, PORT_Y + 1.2, 6, 10.6, LAP.z + 2, 6, 1.4).svg;
+  // Lid: a slab hinged on the back edge. lidPt(x, v, t): x across, v up the lid, t through it.
+  const up: Point3 = [0, -Math.sin(LAP.tilt), Math.cos(LAP.tilt)], out: Point3 = [0, Math.cos(LAP.tilt), Math.sin(LAP.tilt)];
+  const lidPt = (x: number, v: number, t: number) => pt(x, LAP.y + 4 + up[1] * v + out[1] * t, lapTop + up[2] * v + out[2] * t);
+  const quad = (a: string, b: string, c: string, d: string, cls: string) => `<path class="${cls}" d="M${a}L${b}L${c}L${d}Z"/>`;
+  const x0 = LAP.x + 1, x1 = LAP.x + LAP.w - 1;
+  laptop += quad(lidPt(x1, 0, 0), lidPt(x1, 0, LAP.t), lidPt(x1, LAP.lid, LAP.t), lidPt(x1, LAP.lid, 0), "lid-side");
+  laptop += quad(lidPt(x0, LAP.lid, 0), lidPt(x1, LAP.lid, 0), lidPt(x1, LAP.lid, LAP.t), lidPt(x0, LAP.lid, LAP.t), "lid-top");
+  laptop += quad(lidPt(x0, 0, LAP.t), lidPt(x1, 0, LAP.t), lidPt(x1, LAP.lid, LAP.t), lidPt(x0, LAP.lid, LAP.t), "lid-bezel");
+  const S0 = LAP.t + 0.05, sx0 = x0 + 10 * K, sx1 = x1 - 10 * K, sv0 = 12 * K, sv1 = LAP.lid - 10 * K;
+  laptop += quad(lidPt(sx0, sv0, S0), lidPt(sx1, sv0, S0), lidPt(sx1, sv1, S0), lidPt(sx0, sv1, S0), "lid-screen");
+  // A small copy of this dashboard on the screen: header, four LED strips with their failing windows, a chart.
+  const sw = sx1 - sx0, panel = (u0: number, u1: number, v0: number, v1: number, cls: string) =>
+    quad(lidPt(sx0 + sw * u0, v0, S0), lidPt(sx0 + sw * u1, v0, S0), lidPt(sx0 + sw * u1, v1, S0), lidPt(sx0 + sw * u0, v1, S0), cls);
+  laptop += panel(0.04, 0.3, sv1 - 16 * K, sv1 - 7 * K, "ui-accent") + panel(0.7, 0.96, sv1 - 16 * K, sv1 - 7 * K, "ui-dim");
+  [[0.25, 0.62], [0.3, 0.7], [0.18, 0.62], [0.22, 0.58]].forEach(([a, b], i) => {
+    const v = sv1 - (34 + i * 22) * K;
+    laptop += panel(0.04, 0.6, v - 10 * K, v, "ui-track") + panel(0.04 + a * 0.56, 0.04 + b * 0.56, v - 10 * K, v, "ui-fail");
+  });
+  laptop += panel(0.66, 0.96, sv0 + 12 * K, sv1 - 30 * K, "ui-dim");
+  laptop += `<path class="ui-line" d="M${[0, 0.2, 0.35, 0.5, 0.7, 1].map((f, i) => lidPt(sx0 + sw * (0.68 + 0.26 * f), sv0 + (20 + [4, 30, 22, 60, 48, 90][i]) * K, S0)).join("L")}"/>`;
+  laptop += text(LAP.x + LAP.w / 2, LAP.y + LAP.d - 6, lapTop, "LAPTOP · PLANNER + DASHBOARD", 3, "silk-dark", "middle");
+
+  // Cat6 from the Pi off the back of the mat, along the desk and into the laptop's side.
+  const deskRoute = `M${pt(104, -14, 0)}C${pt(104, -19, -3)} ${pt(110, -30, LAP.z)} ${pt(150, -31, LAP.z)}L${pt(188, -32, LAP.z)}C${pt(214, -33, LAP.z)} ${pt(214, PORT_Y + 6.5, LAP.z)} ${pt(side + 12, PORT_Y + 6.5, LAP.z + 5)}`;
+  const desk = `<path class="cable-eth-case" d="${deskRoute}"/><path class="cable-eth" d="${deskRoute}"/><path class="eth-flow" data-flow="eth" d="${deskRoute}"/>`;
+
+  // ---- jumpers from the Nano pins to the LEDs ----
   const pinCol = (name: string) => NANO_BACK.indexOf(name);
   const jumper = (a: Point3, b: Point3, lift: number, colour: string, key: string) =>
     box("plastic", a[0] - 0.9, a[1] - 0.9, 1.8, 1.8, a[2] - 4, 4, 0.2).svg +
@@ -199,40 +240,32 @@ export function buildScene() {
   const z = BB_TOP + 4;
   let wires = "";
   wires += jumper([col(11), ROW.a, z], [col(13), ROW.minus, z], 8, "w-black", "gnd");
-  [["D6", 2], ["D5", 1], ["D3", 0]].forEach(([pin, i]) => {
-    const n = Number(i);
-    wires += jumper([col(pinCol(String(pin))), ROW.a, z], [col(LED_COLS[n]), ROW.f, z], 15 + n * 4, ["w-blue", "w-green", "w-yellow"][n], `led${n}`);
+  [3, 2, 1, 0].forEach((n) => {
+    wires += jumper([col(pinCol(LED_PINS[n])), ROW.a, z], [col(LED_COLS[n]), ROW.f, z], 14 + n * 4, ["w-blue", "w-green", "w-yellow", "w-purple"][n], `led${n}`);
   });
-  wires += jumper([col(pinCol("D9")), ROW.b, z], [BUZZ.x - 2.5, ROW.f, z], 30, "w-orange", "buzz");
+  wires += jumper([col(pinCol("D10")), ROW.b, z], [col(OUT_COL), ROW.f, z], 34, "w-orange", "out");
 
-  // ---- LEDs with their series resistors, and the active buzzer ----
+  // ---- LEDs with their series resistors: four inputs and the output LED ----
   let outputs = "";
-  LED_COLS.forEach((cIndex, n) => {
+  const led = (cIndex: number, n: string) => {
     const x = col(cIndex) + 1.27, y = ROW.h;
     const r0: Point3 = [col(cIndex + 1), ROW.i, BB_TOP], r1: Point3 = [col(cIndex + 1), ROW.minus, BB_TOP];
     const ry = (t: number): Point3 => [col(cIndex + 1), ROW.i + (ROW.minus - ROW.i) * t, BB_TOP + 2.4];
-    let resistor = line([r0, ry(0.12), ry(0.88), r1], "lead");
-    resistor += line([ry(0.2), ry(0.8)], "res-body");
+    let out = line([r0, ry(0.12), ry(0.88), r1], "lead") + line([ry(0.2), ry(0.8)], "res-body");
     ["#e8721c", "#e8721c", "#6b3d1e", "#c9a23a"].forEach((band, k) => {
-      resistor += line([ry(0.3 + k * 0.12), ry(0.36 + k * 0.12)], "res-band").replace('class="res-band"', `class="res-band" style="stroke:${band}"`);
+      out += line([ry(0.3 + k * 0.12), ry(0.36 + k * 0.12)], "res-band").replace('class="res-band"', `class="res-band" style="stroke:${band}"`);
     });
     const tip = at(x, y, BB_TOP + 10);
-    outputs += resistor;
-    outputs += line([[col(cIndex), ROW.h, BB_TOP], [x - 0.9, y, BB_TOP + 4]], "lead") + line([[col(cIndex + 1), ROW.h, BB_TOP], [x + 0.9, y, BB_TOP + 4]], "lead");
-    outputs += `<circle data-glow="${n}" class="glow" cx="${tip[0].toFixed(1)}" cy="${tip[1].toFixed(1)}" r="${(9 * S * P.scale).toFixed(1)}" fill="url(#glow${n})"/>`;
-    outputs += round(`led${n}`, x, y, 3, BB_TOP + 4, 1.2).svg + round(`led${n}`, x, y, 2.5, BB_TOP + 5.2, 4.4).svg;
+    out += line([[col(cIndex), ROW.h, BB_TOP], [x - 0.9, y, BB_TOP + 4]], "lead") + line([[col(cIndex + 1), ROW.h, BB_TOP], [x + 0.9, y, BB_TOP + 4]], "lead");
+    out += `<circle data-glow="${n}" class="glow" cx="${tip[0].toFixed(1)}" cy="${tip[1].toFixed(1)}" r="${(9 * S * P.scale).toFixed(1)}" fill="url(#glow${n})"/>`;
+    out += round(`led${n}`, x, y, 3, BB_TOP + 4, 1.2).svg + round(`led${n}`, x, y, 2.5, BB_TOP + 5.2, 4.4).svg;
     const dome = at(x, y, BB_TOP + 9.6);
     const r = 2.5 * S * P.scale;
-    outputs += `<g class="m-led${n}"><ellipse class="dome" cx="${dome[0].toFixed(1)}" cy="${dome[1].toFixed(1)}" rx="${r.toFixed(1)}" ry="${(r * 0.88).toFixed(1)}"/><ellipse data-core="${n}" class="core" cx="${dome[0].toFixed(1)}" cy="${dome[1].toFixed(1)}" rx="${r.toFixed(1)}" ry="${(r * 0.88).toFixed(1)}"/><ellipse class="glint" cx="${(dome[0] - r * 0.35).toFixed(1)}" cy="${(dome[1] - r * 0.3).toFixed(1)}" rx="${(r * 0.22).toFixed(1)}" ry="${(r * 0.14).toFixed(1)}"/></g>`;
-  });
-  outputs += line([[BUZZ.x - 2.5, ROW.h, BB_TOP], [BUZZ.x - 2.5, BUZZ.y, BB_TOP + 1]], "lead");
-  let waves = "";
-  for (const r of [9, 12.5, 16]) {
-    waves += disc(BUZZ.x, BUZZ.y, BB_TOP + 10, r, "wave");
-  }
-  outputs += `<g data-waves class="waves">${waves}</g>`;
-  outputs += round("chip", BUZZ.x, BUZZ.y, 6, BB_TOP, 9.5,
-    disc(BUZZ.x, BUZZ.y, BB_TOP + 9.5, 4.4, "buzz-ring") + disc(BUZZ.x, BUZZ.y, BB_TOP + 9.5, 1.5, "drill") + text(BUZZ.x - 3.4, BUZZ.y - 1.6, BB_TOP + 9.5, "+", 2.2, "chip-text")).svg;
+    out += `<g class="m-led${n}"><ellipse class="dome" cx="${dome[0].toFixed(1)}" cy="${dome[1].toFixed(1)}" rx="${r.toFixed(1)}" ry="${(r * 0.88).toFixed(1)}"/><ellipse data-core="${n}" class="core" cx="${dome[0].toFixed(1)}" cy="${dome[1].toFixed(1)}" rx="${r.toFixed(1)}" ry="${(r * 0.88).toFixed(1)}"/><ellipse class="glint" cx="${(dome[0] - r * 0.35).toFixed(1)}" cy="${(dome[1] - r * 0.3).toFixed(1)}" rx="${(r * 0.22).toFixed(1)}" ry="${(r * 0.14).toFixed(1)}"/></g>`;
+    return out;
+  };
+  LED_COLS.forEach((cIndex, n) => (outputs += led(cIndex, String(n))));
+  outputs += led(OUT_COL, "out");
 
   // ---- pin tags ----
   // Live callouts: each hangs below its part and carries the pin and its present value.
@@ -241,17 +274,17 @@ export function buildScene() {
     return `<g class="tag" data-tag="${key}" transform="translate(${sx.toFixed(1)} ${sy.toFixed(1)})"><path d="M0 0V${drop}"/><circle r="2.5"/><g transform="translate(0 ${drop})"><rect x="-29" width="58" height="34" rx="8"/><text class="tag-pin" y="13" text-anchor="middle">${pin}</text><text class="tag-value" data-value="${key}" y="27" text-anchor="middle">0.00 V</text></g></g>`;
   };
   let tags = LED_PINS.map((pin, n) => tag(col(LED_COLS[n]) + 1.27, `led${n}`, pin, n % 2 ? 50 : 12)).join("");
-  tags += tag(BUZZ.x, "buzz", "D9", 50);
-  const [bx, by] = at(BUZZ.x, BUZZ.y, BB_TOP + 5);
-  tags += `<g class="alarm" data-alarm><circle cx="${bx.toFixed(1)}" cy="${by.toFixed(1)}" r="34"/><circle cx="${bx.toFixed(1)}" cy="${by.toFixed(1)}" r="46"/></g>`;
+  tags += tag(col(OUT_COL) + 1.27, "out", "D10 OUT", 12);
+  const [bx, by] = at(col(OUT_COL) + 1.27, ROW.h, BB_TOP + 7);
+  tags += `<g class="alarm" data-alarm><circle cx="${bx.toFixed(1)}" cy="${by.toFixed(1)}" r="26"/><circle cx="${bx.toFixed(1)}" cy="${by.toFixed(1)}" r="36"/></g>`;
 
-  const defs = [0, 1, 2].map((n) => `<radialGradient id="glow${n}"><stop offset="0" class="g${n}" stop-opacity=".95"/><stop offset=".35" class="g${n}" stop-opacity=".45"/><stop offset="1" class="g${n}" stop-opacity="0"/></radialGradient>`).join("");
-    const [ex, ey] = at(104, -6, 1.6);
-  tags += `<g class="tag" data-tag="eth" transform="translate(${ex.toFixed(1)} ${ey.toFixed(1)})"><path d="M0 0V-34"/><circle r="2.5"/><g transform="translate(0 -68)"><rect x="-40" width="80" height="34" rx="8"/><text class="tag-pin" y="13" text-anchor="middle">ETHERNET</text><text class="tag-value" data-value="eth" y="27" text-anchor="middle">to laptop</text></g></g>`;
-  const body = `<defs>${defs}</defs>${mat}${pi}${eth}${usbPi}${board}${nano}${usbNano}${usbCable}${usbFlow}${wires}${outputs}${tags}`;
+  const defs = ["0", "1", "2", "3", "out"].map((n) => `<radialGradient id="glow${n}"><stop offset="0" class="g${n}" stop-opacity=".95"/><stop offset=".35" class="g${n}" stop-opacity=".45"/><stop offset="1" class="g${n}" stop-opacity="0"/></radialGradient>`).join("");
+  const [ex, ey] = at(166, -32, LAP.z);
+  tags += `<g class="tag" data-tag="eth" transform="translate(${ex.toFixed(1)} ${ey.toFixed(1)})"><path d="M0 0V-30"/><circle r="2.5"/><g transform="translate(0 -64)"><rect x="-44" width="88" height="34" rx="8"/><text class="tag-pin" y="13" text-anchor="middle">ETHERNET</text><text class="tag-value" data-value="eth" y="27" text-anchor="middle">idle</text></g></g>`;
+  const body = `<defs>${defs}</defs>${laptop}${desk}${mat}${pi}${eth}${usbPi}${board}${nano}${usbNano}${usbCable}${usbFlow}${wires}${outputs}${tags}`;
   const svg = figureSvg({
     width: W, height: H,
-    label: "Laptop on Ethernet to a Raspberry Pi 4, joined by USB to an Arduino Nano on a breadboard. Pins D3, D5 and D6 drive blue, green and yellow LEDs through resistors, and D9 drives a buzzer.",
+    label: "Laptop on Ethernet to a Raspberry Pi 4, joined by USB to an Arduino Nano on a breadboard. Pins D3, D5, D6 and D9 drive four LEDs through resistors, and D10 drives the output LED under test.",
     body,
   });
 
@@ -265,12 +298,24 @@ export function buildScene() {
     if (w / hh > W / H) hh = (w * H) / W; else w = (hh * W) / H;
     return `${(cx - w / 2).toFixed(0)} ${(cy - hh / 2).toFixed(0)} ${w.toFixed(0)} ${hh.toFixed(0)}`;
   };
+  // A frame around any set of world points, padded and matched to the figure's aspect.
+  const frameOf = (points: Point3[], pad = 0.04) => {
+    const q = points.map((p) => at(...p));
+    const xs = q.map((p) => p[0]), yv = q.map((p) => p[1]);
+    let w = Math.max(...xs) - Math.min(...xs), hh = Math.max(...yv) - Math.min(...yv);
+    const cx = Math.min(...xs) + w / 2, cy = Math.min(...yv) + hh / 2;
+    w *= 1 + pad * 2; hh *= 1 + pad * 2;
+    if (w / hh > W / H) hh = (w * H) / W; else w = (hh * W) / H;
+    return `${(cx - w / 2).toFixed(0)} ${(cy - hh / 2).toFixed(0)} ${w.toFixed(0)} ${hh.toFixed(0)}`;
+  };
+  const lidTop = (x: number): Point3 => [x, LAP.y + 4 + up[1] * LAP.lid, lapTop + up[2] * LAP.lid];
+  const laptopPts: Point3[] = [[LAP.x, LAP.y + LAP.d, LAP.z], [LAP.x + LAP.w, LAP.y + LAP.d, LAP.z], [214, -60, LAP.z], lidTop(LAP.x), lidTop(LAP.x + LAP.w)];
   return {
     svg,
     views: {
-      bench: `0 0 ${W} ${H}`,
+      bench: frameOf([...laptopPts, [-10, 68, -3], [206, 68, -3], [206, -14, 0], [-10, -14, 0], [140, 66, 30]], 0.02),
+      laptop: frameOf([...laptopPts, [0, 56, 0], [100, 56, 0], [100, 0, 20]]),
       signals: frame(108, 8, 196, 66, 18),
-      path: frame(60, -16, 200, 80, 22),
       nano: frame(106, 12, 160, 38, 14),
       pi: frame(0, 0, 92, 56, 20),
     },
