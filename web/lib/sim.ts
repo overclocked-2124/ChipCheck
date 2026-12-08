@@ -1,6 +1,6 @@
 // Stand-in for the backend when none is configured. Values are random and no planner runs, but
 // the campaign follows the backend's default path (single_region): search until the first
-// failure, replay it, then walk every pin one code at a time to find where it stops failing.
+// failure, replay it, then binary-search both edges of every pin.
 import { CHANNELS, V_MAX, type Campaign, type Phase, type Region, type ServerEvent, type Trial, type Voltages } from "./contract.ts";
 import type { Source } from "./source.ts";
 import { exploreCount } from "./stats.ts";
@@ -51,11 +51,15 @@ export function createSimSource(stepMs = 600): Source {
     for (let i = 0; i < SIM_REPLAYS; i++) yield { codes: anchor, phase: "confirmation" };
     region = anchor.map((c) => [c, c]);
     for (let pin = 0; pin < CHANNELS.length; pin++) {
-      for (const direction of [-1, 1]) {
-        for (let code = anchor[pin] + direction; code >= 0 && code <= 255; code += direction) {
-          if (!(yield { codes: anchor.with(pin, code), phase: "boundary" })) break;
-          region[pin][direction < 0 ? 0 : 1] = code;
+      for (const end of [0, 1]) {
+        let fail = anchor[pin], pass = end * 255;
+        if (yield { codes: anchor.with(pin, pass), phase: "boundary" }) fail = pass;
+        else while (Math.abs(fail - pass) > 1) {
+          const mid = Math.floor((fail + pass) / 2);
+          if (yield { codes: anchor.with(pin, mid), phase: "boundary" }) fail = mid;
+          else pass = mid;
         }
+        region[pin][end] = fail;
       }
     }
   }
@@ -67,8 +71,8 @@ export function createSimSource(stepMs = 600): Source {
       output_working: null, outcome: null, timestamp: new Date().toISOString(),
     };
     emit({ type: "trial", trial: pending });
-    // Edge probes come in hundreds, so the stand-in runs them faster.
-    timer = setTimeout(finish, phase === "boundary" ? stepMs / 12 : stepMs);
+    // Dozens of edge probes follow, so the stand-in runs them faster.
+    timer = setTimeout(finish, phase === "boundary" ? stepMs / 3 : stepMs);
   }
 
   function finish() {
@@ -80,7 +84,7 @@ export function createSimSource(stepMs = 600): Source {
     if (!step) {
       const regions: Region[] = region ? [Object.fromEntries(CHANNELS.map((c, i) => [c.key, { low: (region![i][0] * V_MAX) / 255, high: (region![i][1] * V_MAX) / 255 }])) as Region] : [];
       publish({ status: "completed", regions });
-    } else timer = setTimeout(propose, phase === "boundary" ? 0 : stepMs / 3);
+    } else timer = setTimeout(propose, phase === "boundary" ? stepMs / 12 : stepMs / 3);
   }
 
   // Drop the test in flight; it counts as inconclusive, never as pass or fail.

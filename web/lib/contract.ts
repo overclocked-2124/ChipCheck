@@ -40,6 +40,7 @@ export interface Campaign extends StartRequest {
   id: string;
   status: CampaignStatus;
   replays: number; // confirmation_replays
+  randomTests?: number; // leading search tests that were random draws, not steered
   regions: Region[]; // backend localized_regions, filled in as edges are measured
   error?: string;
 }

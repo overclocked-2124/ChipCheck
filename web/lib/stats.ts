@@ -1,11 +1,12 @@
 // Every number on the dashboard is derived here, from the trials alone.
 import { CHANNELS, toDuty, type ChannelKey, type Region, type Trial } from "./contract.ts";
 
-export const REPLAYS = 3; // backend default confirmation_replays
+export const REPLAYS = 3; // the website asks the backend for this many; its own default is 0
 export const EDGES = CHANNELS.length * 2;
 // Below this many random tests a failure share or coverage figure says nothing.
 export const MIN_RANDOM = 10;
-export const exploreCount = (budget: number) => Math.max(3, Math.floor(budget * 0.25));
+// The backend's TPE planner samples at random for its first 20 tests before it starts steering.
+export const exploreCount = (budget: number) => Math.min(20, budget);
 export const BINS = 4; // coverage grid per pin
 
 export const isFail = (t: Trial) => t.outcome === "DUT_FAILURE";

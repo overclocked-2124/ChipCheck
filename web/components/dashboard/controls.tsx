@@ -23,7 +23,7 @@ interface Props {
 
 export function Controls({ campaign, trials, ready, piAvailable, onStart, onCommand }: Props) {
   const [planner, setPlanner] = useState<Planner>("tpe");
-  const [budget, setBudget] = useState(60);
+  const [budget, setBudget] = useState(1000); // the backend's default
   const [mode, setMode] = useState<Mode>("simulator");
   const [seed, setSeed] = useState(42);
   const status = campaign?.status ?? "idle";
@@ -63,7 +63,7 @@ export function Controls({ campaign, trials, ready, piAvailable, onStart, onComm
         </SegmentedControl>
       </div>
       <div className="grid grid-cols-[minmax(0,1fr)] gap-3 sm:grid-cols-2 xl:grid-cols-1">
-        <NumberField label="Test budget" value={budget} onChange={setBudget} minValue={10} maxValue={1000} step={10} isDisabled={active} />
+        <NumberField label="Test budget" value={budget} onChange={setBudget} minValue={10} maxValue={5000} step={10} isDisabled={active} />
         <NumberField label="Seed" value={seed} onChange={setSeed} minValue={0} maxValue={999999} isDisabled={active} formatOptions={{ useGrouping: false }} />
       </div>
       <div className="flex flex-wrap gap-2">

@@ -79,8 +79,8 @@ export function Summary({ trials, campaign, animate }: { trials: Trial[]; campai
         />
         <Stat
           label="Failure reproduced"
-          value={s.replays.total ? `${s.replays.failed}/${s.replays.total}` : `0/${replaySlots}`}
-          note={s.replays.total ? "Same levels, run again" : failed ? "Replays run next" : `The first failure is replayed ${replaySlots} times`}
+          value={s.replays.total ? `${s.replays.failed}/${s.replays.total}` : replaySlots ? `0/${replaySlots}` : "Off"}
+          note={s.replays.total ? "Same levels, run again" : !replaySlots ? "This run was started without replays" : failed ? "Replays run next" : `The first failure is replayed ${replaySlots} times`}
           chart={<Segments total={replaySlots} on={s.replays.failed} seen={s.replays.total} />}
         />
         <Stat
