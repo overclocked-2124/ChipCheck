@@ -10,8 +10,7 @@ dist/
 downloads/
 eggs/
 .eggs/
-/lib/
-!activequal/console/ui/src/lib/
+lib/
 lib64/
 parts/
 sdist/
@@ -35,6 +34,3 @@ ENV/
 # OS
 .DS_Store
 Thumbs.db
-
-# Claude Code agent worktrees
-.claude/worktrees/
