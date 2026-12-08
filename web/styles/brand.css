@@ -1,16 +1,45 @@
-/* ChipCheck green: re-tints BoardUI's accent ramp and surfaces. Components are untouched. */
+/* ChipCheck palette: graphite surfaces with one jade-green accent for actions, selection and
+ * the planner. Red is a failure, and the four LED colours identify the four LEDs. */
 :root {
-  --color-accent-50: #ecfdf3; --color-accent-100: #d1fadf; --color-accent-200: #a6f0c0; --color-accent-300: #6ce09c;
-  --color-accent-400: #32c878; --color-accent-500: #12955a; --color-accent-600: #0d7d4b; --color-accent-700: #0b653e;
-  --color-accent-800: #0a5033; --color-accent-900: #09422b; --color-accent-950: #042618;
+  --font-sans: var(--font-geist), ui-sans-serif, system-ui, sans-serif;
+
+  --color-accent-50: #eefaf3; --color-accent-100: #d7f3e3; --color-accent-200: #b1e6c9; --color-accent-300: #7fd3a8;
+  --color-accent-400: #2f9d6c; --color-accent-500: #1f7a53; --color-accent-600: #196544; --color-accent-700: #145137;
+  --color-accent-800: #11412d; --color-accent-900: #0e3425; --color-accent-950: #071f16;
+  --accent-ink: #1f7a53;
+  --ring-pass: #cfcfd5;
+
+  --color-chart-5: #b4559b; --color-chart-6: #3d7bd0; --color-chart-7: #2f9a68; --color-chart-8: #b98a12; --color-chart-9: #6b7487;
+  --phase-explore: #86bfa4; --phase-search: #1f7a53; --phase-replay: #d98a83; --phase-probe: #c9c9cf;
 }
-:root:not(.dark) { --color-background-full: #eef5f0; }
+:root:not(.dark) {
+  --color-background-full: #f4f4f5;
+  --color-text-secondary: #5f5f68;
+  --color-text-error-primary: #c8372d;
+}
 .dark {
-  --color-background-full: #08110d;
-  --color-background-primary-default: #101a15;
-  --color-background-secondary-default: #16231c;
-  --color-background-tertiary-default: #1d2d24;
+  --color-accent-300: #b4ebd0; --color-accent-400: #8fdfb8; --color-accent-500: #6fd3a2; --color-accent-600: #56bd8c;
+  --accent-ink: #7fdcae;
+  --ring-pass: #2f3037;
+  --color-background-full: #0e0f11;
+  --color-background-primary-default: #16171a;
+  --color-background-secondary-default: #1f2024;
+  --color-background-tertiary-default: #2a2b30;
+  --color-border-button-default: #2b2c32;
+  --color-text-secondary: #a0a0a9;
+  --color-text-tertiary: #6c6c75;
+  --color-text-error-primary: #f0655b;
+  --phase-explore: #2f6e52; --phase-search: #6fd3a2; --phase-replay: #a8605a; --phase-probe: #46474f;
 }
+/* The accent is bright in dark mode, so what sits on it is ink. */
+.dark .bg-accent-500, .dark .bg-button-primary:not(:disabled), .dark .aria-pressed\:bg-accent-500[aria-pressed="true"] { color: #111113 }
+
+h1, h2, h3 { letter-spacing: -0.015em }
+
+/* The selected segment is tinted with the accent. */
+:root { --color-segmented-control-selected-background: color-mix(in srgb, var(--color-accent-500) 14%, var(--color-background-primary-default)) }
+.dark { --color-segmented-control-selected-background: color-mix(in srgb, var(--color-accent-500) 22%, var(--color-background-primary-default)) }
+[role="radiogroup"] [data-selected] { color: var(--accent-ink) }
 
 /* Motion: state changes ease in rather than snapping. */
 @keyframes rise { from { opacity: 0; transform: translateY(6px) } to { opacity: 1; transform: none } }

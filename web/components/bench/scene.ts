@@ -23,9 +23,9 @@ const NANO_TOP = NANO.z + 1.6;
 const LED_COLS = [16, 19, 22, 25]; // inputs on D3, D5, D6, D9
 const LED_PINS = ["D3", "D5", "D6", "D9"];
 const OUT_COL = 28; // the output LED on D10
-// Laptop behind the bench, drawn at about 55% of real size so the bench stays the subject. Lid tilted back 15 degrees.
-const K = 0.56;
-const LAP = { x: 18, y: -170, w: 300 * K, d: 210 * K, z: -3, h: 10, lid: 200 * K, tilt: (15 * Math.PI) / 180, t: 4 };
+// Laptop behind the bench, drawn well under real size so the bench stays the subject. Lid tilted back 15 degrees.
+const K = 0.37;
+const LAP = { x: 44, y: -126, w: 300 * K, d: 210 * K, z: -3, h: 7, lid: 200 * K, tilt: (15 * Math.PI) / 180, t: 4 };
 
 const mm = (p: Point3): Point3 => [p[0] * S, p[1] * S, p[2] * S];
 
@@ -225,10 +225,10 @@ export function buildScene(outputPin: NanoPin = DEFAULT_OUTPUT_PIN) {
   keys += key(28 + 4 * 17.5, 16 + 5 * 17, 6 * 17.5 - 2.5, 14.5, "key") + key(105, 125, 90, 62, "trackpad");
   let laptop = box("alu", LAP.x, LAP.y, LAP.w, LAP.d, LAP.z, LAP.h, 4, keys).svg;
   // Ethernet port and plug on the right side of the base.
-  const PORT_Y = LAP.y + LAP.d * 0.55, side = LAP.x + LAP.w;
-  const port = `M${pt(side + 0.05, PORT_Y, LAP.z + 1)}L${pt(side + 0.05, PORT_Y + 13, LAP.z + 1)}L${pt(side + 0.05, PORT_Y + 13, LAP.z + 9)}L${pt(side + 0.05, PORT_Y, LAP.z + 9)}Z`;
+  const PORT_Y = LAP.y + LAP.d * 0.45, side = LAP.x + LAP.w;
+  const port = `M${pt(side + 0.05, PORT_Y, LAP.z + 1)}L${pt(side + 0.05, PORT_Y + 13, LAP.z + 1)}L${pt(side + 0.05, PORT_Y + 13, LAP.z + 6)}L${pt(side + 0.05, PORT_Y, LAP.z + 6)}Z`;
   laptop += `<path class="lap-port" d="${port}"/>`;
-  laptop += box("clear", side, PORT_Y + 0.5, 6, 12, LAP.z + 1.5, 7, 0.6).svg + box("boot", side + 6, PORT_Y + 1.2, 6, 10.6, LAP.z + 2, 6, 1.4).svg;
+  laptop += box("clear", side, PORT_Y + 0.5, 6, 12, LAP.z + 1, 5, 0.6).svg + box("boot", side + 6, PORT_Y + 1.2, 6, 10.6, LAP.z + 1.4, 4.4, 1.4).svg;
   // Lid: a slab hinged on the back edge. lidPt(x, v, t): x across, v up the lid, t through it.
   const up: Point3 = [0, -Math.sin(LAP.tilt), Math.cos(LAP.tilt)], out: Point3 = [0, Math.cos(LAP.tilt), Math.sin(LAP.tilt)];
   const lidPt = (x: number, v: number, t: number) => pt(x, LAP.y + 4 + up[1] * v + out[1] * t, lapTop + up[2] * v + out[2] * t);
@@ -249,10 +249,10 @@ export function buildScene(outputPin: NanoPin = DEFAULT_OUTPUT_PIN) {
   });
   laptop += panel(0.66, 0.96, sv0 + 12 * K, sv1 - 30 * K, "ui-dim");
   laptop += `<path class="ui-line" d="M${[0, 0.2, 0.35, 0.5, 0.7, 1].map((f, i) => lidPt(sx0 + sw * (0.68 + 0.26 * f), sv0 + (20 + [4, 30, 22, 60, 48, 90][i]) * K, S0)).join("L")}"/>`;
-  laptop += text(LAP.x + LAP.w / 2, LAP.y + LAP.d - 6, lapTop, "LAPTOP · PLANNER + DASHBOARD", 3, "silk-dark", "middle");
+  laptop += text(LAP.x + LAP.w / 2, LAP.y + LAP.d - 6, lapTop, "LAPTOP", 3, "silk-dark", "middle");
 
   // Cat6 from the Pi off the back of the mat, along the desk and into the laptop's side.
-  const deskRoute = `M${pt(104, -14, 0)}C${pt(104, -19, -3)} ${pt(110, -30, LAP.z)} ${pt(150, -31, LAP.z)}L${pt(188, -32, LAP.z)}C${pt(214, -33, LAP.z)} ${pt(214, PORT_Y + 6.5, LAP.z)} ${pt(side + 12, PORT_Y + 6.5, LAP.z + 5)}`;
+  const deskRoute = `M${pt(104, -14, 0)}C${pt(104, -19, -3)} ${pt(110, -28, LAP.z)} ${pt(140, -29, LAP.z)}L${pt(158, -30, LAP.z)}C${pt(184, -31, LAP.z)} ${pt(184, PORT_Y + 6.5, LAP.z)} ${pt(side + 12, PORT_Y + 6.5, LAP.z + 3.5)}`;
   const desk = `<path class="cable-eth-case" d="${deskRoute}"/><path class="cable-eth" d="${deskRoute}"/><path class="eth-flow" data-flow="eth" d="${deskRoute}"/>`;
 
   // ---- jumpers from the Nano pins to the LEDs ----
@@ -304,9 +304,11 @@ export function buildScene(outputPin: NanoPin = DEFAULT_OUTPUT_PIN) {
   tags += `<g class="alarm" data-alarm><circle cx="${bx.toFixed(1)}" cy="${by.toFixed(1)}" r="26"/><circle cx="${bx.toFixed(1)}" cy="${by.toFixed(1)}" r="36"/></g>`;
 
   const defs = ["0", "1", "2", "3", "out"].map((n) => `<radialGradient id="glow${n}"><stop offset="0" class="g${n}" stop-opacity=".95"/><stop offset=".35" class="g${n}" stop-opacity=".45"/><stop offset="1" class="g${n}" stop-opacity="0"/></radialGradient>`).join("");
-  const [ex, ey] = at(166, -32, LAP.z);
-  tags += `<g class="tag" data-tag="eth" transform="translate(${ex.toFixed(1)} ${ey.toFixed(1)})"><path d="M0 0V-30"/><circle r="2.5"/><g transform="translate(0 -64)"><rect x="-44" width="88" height="34" rx="8"/><text class="tag-pin" y="13" text-anchor="middle">ETHERNET</text><text class="tag-value" data-value="eth" y="27" text-anchor="middle">idle</text></g></g>`;
-  const body = `<defs>${defs}</defs>${laptop}${desk}${mat}${pi}${eth}${usbPi}${board}${nano}${usbNano}${usbCable}${usbFlow}${wires}${outputs}${tags}`;
+  const [ex, ey] = at(146, -29, LAP.z);
+  tags += `<g class="tag" data-tag="eth" data-layer="away" transform="translate(${ex.toFixed(1)} ${ey.toFixed(1)})"><path d="M0 0V-30"/><circle r="2.5"/><g transform="translate(0 -64)"><rect x="-44" width="88" height="34" rx="8"/><text class="tag-pin" y="13" text-anchor="middle">ETHERNET</text><text class="tag-value" data-value="eth" y="27" text-anchor="middle">idle</text></g></g>`;
+  // Layers marked "away" (the laptop and its cable) are hidden in the board view.
+  const away = (inner: string) => `<g data-layer="away">${inner}</g>`;
+  const body = `<defs>${defs}</defs>${away(laptop + desk)}${mat}${pi}${eth}${usbPi}${board}${nano}${usbNano}${usbCable}${usbFlow}${wires}${outputs}${tags}`;
   const svg = figureSvg({
     width: W, height: H,
     label: `Laptop on Ethernet to a Raspberry Pi 4, joined by USB to an Arduino Nano on a breadboard. 17 pins from D2..D13 and A2..A7 act as inputs (A0, A1 excluded) and ${outputPin} is selected as the testing output pin.`,
@@ -334,13 +336,13 @@ export function buildScene(outputPin: NanoPin = DEFAULT_OUTPUT_PIN) {
     return `${(cx - w / 2).toFixed(0)} ${(cy - hh / 2).toFixed(0)} ${w.toFixed(0)} ${hh.toFixed(0)}`;
   };
   const lidTop = (x: number): Point3 => [x, LAP.y + 4 + up[1] * LAP.lid, lapTop + up[2] * LAP.lid];
-  const laptopPts: Point3[] = [[LAP.x, LAP.y + LAP.d, LAP.z], [LAP.x + LAP.w, LAP.y + LAP.d, LAP.z], [214, -60, LAP.z], lidTop(LAP.x), lidTop(LAP.x + LAP.w)];
+  const laptopPts: Point3[] = [[LAP.x, LAP.y + LAP.d, LAP.z], [LAP.x + LAP.w, LAP.y + LAP.d, LAP.z], [186, -50, LAP.z], lidTop(LAP.x), lidTop(LAP.x + LAP.w)];
   return {
     svg,
     views: {
       bench: frameOf([...laptopPts, [-10, 68, -3], [206, 68, -3], [206, -14, 0], [-10, -14, 0], [140, 66, 30]], 0.02),
       laptop: frameOf([...laptopPts, [0, 56, 0], [100, 56, 0], [100, 0, 20]]),
-      signals: frame(108, 8, 196, 66, 18),
+      board: frameOf([[-10, -14, -3], [-10, 68, -3], [206, 68, -3], [206, -14, 0], [150, 30, 34], [168, 82, 0]], 0.01),
       nano: frame(106, 12, 160, 38, 14),
       pi: frame(0, 0, 92, 56, 20),
     },

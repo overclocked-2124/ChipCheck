@@ -58,7 +58,7 @@ export function Controls({
   const valid = Number.isFinite(budget) && Number.isFinite(seed);
 
   return (
-    <Panel title="Campaign">
+    <Panel title="Run a campaign">
       <div className="flex flex-col gap-1">
         <span className="text-body-medium">Run on</span>
         <SegmentedControl
@@ -142,10 +142,10 @@ export function Controls({
 }
 
 const SPEND = [
-  { phase: "exploration", label: "Explore (random)", color: "var(--color-accent-300)" },
-  { phase: "discovery", label: "Search (planner)", color: C.accent },
-  { phase: "confirmation", label: "Replay", color: "var(--color-accent-800)" },
-  { phase: "boundary", label: "Edge probes", color: C.muted },
+  { phase: "exploration", label: "Explore (random)", color: "var(--phase-explore)" },
+  { phase: "discovery", label: "Search (planner)", color: "var(--phase-search)" },
+  { phase: "confirmation", label: "Replay", color: "var(--phase-replay)" },
+  { phase: "boundary", label: "Edge probes", color: "var(--phase-probe)" },
 ] as const;
 
 // Where the tests went: the search budget against the probes spent measuring edges.

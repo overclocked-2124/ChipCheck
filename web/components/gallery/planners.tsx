@@ -25,7 +25,7 @@ export function Bands() {
     <LineChart
       height={320}
       margin={{ left: 0, right: 12, bottom: 0 }}
-      xAxis={[{ data: Array.from({ length: LENGTH }, (_, i) => i + 1), label: "Test" }]}
+      xAxis={[{ height: 52, data: Array.from({ length: LENGTH }, (_, i) => i + 1), label: "Test" }]}
       yAxis={[{ label: "Failures found", width: 48 }]}
       grid={{ horizontal: true }}
       series={lines.flatMap((g) => [

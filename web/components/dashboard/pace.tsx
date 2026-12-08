@@ -24,7 +24,7 @@ export function Pace({
   const pace = s.rate === null ? [] : s.cumulative.map((_, i) => +(s.rate! * (i + 1)).toFixed(2));
   return (
     <Panel
-      title="Failure pace"
+      title="Failures found, compared with random testing"
       action={<span className="text-caption-1-medium text-text-secondary tabular-nums">{s.hitRate === null ? "Planner hit rate n/a" : `Planner hit rate ${Math.round(s.hitRate * 100)}% in search`}</span>}
     >
       {ids.length < 2 ? (
@@ -34,7 +34,7 @@ export function Pace({
           height={280}
           skipAnimation={!animate}
           margin={{ left: 0, right: 12, top: 12, bottom: 0 }}
-          xAxis={[{ data: ids, min: 1, max: Math.max(budget, ids.at(-1)!), label: "Test", valueFormatter: (v: number) => `${v}` }]}
+          xAxis={[{ height: 52, data: ids, min: 1, max: Math.max(budget, ids.at(-1)!), label: "Test", valueFormatter: (v: number) => `${v}` }]}
           yAxis={[{ min: 0, label: "Failures found", width: 48 }]}
           grid={{ horizontal: true }}
           series={[

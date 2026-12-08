@@ -21,7 +21,7 @@ export function ZoomCurve() {
     <LineChartPro
       height={320}
       margin={{ left: 0, right: 12, bottom: 0 }}
-      xAxis={[{ data: Array.from({ length: n }, (_, i) => i + 1), label: "Search test", zoom: { slider: { enabled: true } } }]}
+      xAxis={[{ height: 52, data: Array.from({ length: n }, (_, i) => i + 1), label: "Search test", zoom: { slider: { enabled: true } } }]}
       yAxis={[{ label: "Failures found", width: 48 }]}
       grid={{ horizontal: true }}
       series={[
@@ -58,7 +58,7 @@ export function LevelsOverTime({ run }: { run: Run }) {
           <ScatterChart
             height={300}
             margin={{ left: 0, right: 12, bottom: 0 }}
-            xAxis={[{ label: "Test", min: 0 }]}
+            xAxis={[{ height: 52, label: "Test", min: 0 }]}
             yAxis={[{ min: 0, max: V_MAX, label: `${PINS[pin].name} (V)`, width: 48 }]}
             series={[
               { data: points(false), label: "Pass", color: C.pass, markerSize: 3 },
@@ -81,7 +81,7 @@ export function Stream({ run }: { run: Run }) {
         <LineChart
           height={300}
           margin={{ left: 0, right: 12, bottom: 0 }}
-          xAxis={[{ data: blocks.map((b) => b[0].id), scaleType: "point", label: "Block starting at test" }]}
+          xAxis={[{ height: 52, data: blocks.map((b) => b[0].id), scaleType: "point", label: "Block starting at test" }]}
           yAxis={[{ label: "Width = tests per band", width: 28, disableTicks: true, valueFormatter: () => "" }]}
           series={Array.from({ length: N }, (_, k) => ({
             data: blocks.map((b) => b.filter((r) => band(r.c[pin], N) === k).length),
@@ -155,7 +155,7 @@ export function Candles({ run }: { run: Run }) {
         <CandlestickChart
           height={300}
           margin={{ left: 0, right: 12, bottom: 0 }}
-          xAxis={[{ data: blocks.map((b) => b[0].id), scaleType: "band", label: "Block of 10 tests, starting at" }]}
+          xAxis={[{ height: 52, data: blocks.map((b) => b[0].id), scaleType: "band", label: "Block of 10 tests, starting at" }]}
           yAxis={[{ min: 0, max: V_MAX, label: `${PINS[pin].name} (V)`, width: 48 }]}
           series={[{ data: candles(pin), label: "first / highest / lowest / last level" }]}
           grid={{ horizontal: true }}
@@ -201,7 +201,7 @@ export function RollingRate({ run }: { run: Run }) {
     <LineChart
       height={300}
       margin={{ left: 0, right: 12, bottom: 0 }}
-      xAxis={[{ data: run.search.map((r) => r.id), label: "Test" }]}
+      xAxis={[{ height: 52, data: run.search.map((r) => r.id), label: "Test" }]}
       yAxis={[{ min: 0, max: 100, label: "Failed, last 20 tests (%)", width: 48 }]}
       grid={{ horizontal: true }}
       series={[{ data: rolling(run.search, 20, (r) => r.fail), label: "Rolling failure rate", color: C.fail, area: true, showMark: false, curve: "monotoneX" }]}

@@ -65,7 +65,7 @@ export function PairHeatmap({ run }: { run: Run }) {
           <Heatmap
             height={320}
             margin={{ left: 0, right: 8, top: 8, bottom: 0 }}
-            xAxis={[{ data: labels, label: `${PINS[a].name} from (V)` }]}
+            xAxis={[{ height: 52, data: labels, label: `${PINS[a].name} from (V)` }]}
             yAxis={[{ data: labels, label: `${PINS[b].name} from (V)`, width: 52, reverse: true }]}
             zAxis={[{ min: 0, max: 100, colorMap: { type: "continuous", color: dark ? ["#26332c", "#ff6b6b"] : ["#f1f4f2", "#d92d20"] } }]}
             series={[{ data, label: "Failure share", valueFormatter: (v) => (v === null ? "" : `${v}% of tests here failed`), highlightScope: { highlight: "item", fade: "global" } }]}
@@ -314,7 +314,7 @@ export function Histogram({ run }: { run: Run }) {
           <BarChart
             height={300}
             margin={{ left: 0, right: 8, bottom: 0 }}
-            xAxis={[{ data: labels, label: `${PINS[pin].name} level from (V)`, scaleType: "band" }]}
+            xAxis={[{ height: 52, data: labels, label: `${PINS[pin].name} level from (V)`, scaleType: "band" }]}
             yAxis={[{ label: "Tests", width: 44 }]}
             series={[
               { data: count(true), label: "Failure", stack: "t", color: C.fail },
@@ -335,7 +335,7 @@ export function ShareByLevel({ run }: { run: Run }) {
     <LineChart
       height={300}
       margin={{ left: 0, right: 8, bottom: 0 }}
-      xAxis={[{ data: x, scaleType: "point", label: "LED level, band centre (V)" }]}
+      xAxis={[{ height: 52, data: x, scaleType: "point", label: "LED level, band centre (V)" }]}
       yAxis={[{ min: 0, label: "Failure share (%)", width: 48 }]}
       grid={{ horizontal: true }}
       series={PINS.map((p, i) => ({

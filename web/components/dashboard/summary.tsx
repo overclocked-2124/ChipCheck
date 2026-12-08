@@ -47,7 +47,7 @@ export function Summary({
     <section aria-label="Result" className={cx("overflow-hidden rounded-3xl border bg-background-primary-default transition-colors duration-700", failed ? "border-text-error-primary" : "border-border-button-default")}>
       <div className="flex flex-wrap items-center justify-between gap-4 p-5">
         <div className="min-w-0">
-          <h2 key={headline} className={cx("text-title-2-medium animate-rise transition-colors", failed && "text-text-error-primary")}>{headline}</h2>
+          <h2 key={headline} className={cx("text-display-4-semibold animate-rise transition-colors", failed && "text-text-error-primary")}>{headline}</h2>
           <p className="text-body-regular text-text-secondary">{detail}</p>
         </div>
         <ol aria-label="Campaign phases" className="flex flex-wrap gap-1">
@@ -56,7 +56,7 @@ export function Summary({
             const over = s.phases[phase] > 0 && !active;
             return (
               <li key={phase} aria-current={active ? "step" : undefined} className={cx("flex items-center gap-2 rounded-xl px-3 py-1.5 transition-colors duration-500", active ? "bg-accent-500 text-text-white" : "bg-background-secondary-default", !active && !over && "text-text-tertiary")}>
-                {over && <RiCheckLine aria-label="has run" className="size-4" />}
+                {over && <RiCheckLine aria-label="has run" className="size-4 text-(--accent-ink)" />}
                 <span className="text-body-medium">{label}</span>
                 <span className="text-caption-1-medium tabular-nums">{s.phases[phase]}</span>
               </li>
@@ -121,8 +121,8 @@ export function Summary({
 function Stat({ label, value, note, chart }: { label: string; value: string; note: string; chart?: React.ReactNode }) {
   return (
     <div className="grid grid-cols-[minmax(0,1fr)_auto] items-end gap-x-3 gap-y-1 bg-background-primary-default p-5">
-      <dt className="col-span-2 text-body-medium text-text-secondary">{label}</dt>
-      <dd className="text-title-1-medium tabular-nums">{value}</dd>
+      <dt className="col-span-2 text-body-semibold">{label}</dt>
+      <dd className="font-mono text-display-4-medium tabular-nums">{value}</dd>
       <dd aria-hidden className="row-span-2 self-center">{chart}</dd>
       <dd className="text-caption-1-medium text-text-secondary">{note}</dd>
     </div>

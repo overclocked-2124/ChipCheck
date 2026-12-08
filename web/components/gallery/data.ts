@@ -11,9 +11,9 @@ export const PINS = [
 ] as const;
 export { V_MAX };
 export const PHASES = ["Explore", "Search", "Replay", "Edge probes"] as const;
-export const PHASE_COLORS = ["var(--color-accent-300)", "var(--color-accent-600)", "var(--color-chart-9)", "var(--color-text-tertiary)"];
+export const PHASE_COLORS = ["var(--phase-explore)", "var(--phase-search)", "var(--phase-replay)", "var(--phase-probe)"];
 export const TPE = "var(--color-accent-500)";
-export const RANDOM = "var(--color-chart-9)";
+export const RANDOM = "var(--color-foreground-icon-tertiary)";
 
 export interface Row { id: number; phase: number; fail: boolean; c: number[]; v: number[] }
 export interface Run { planner: string; budget: number; confirmed: number; region: [number, number][]; rows: Row[]; search: Row[] }

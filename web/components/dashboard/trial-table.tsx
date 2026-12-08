@@ -22,7 +22,7 @@ export function TrialTable({
   const rows = trials.slice(-SHOWN).reverse();
   return (
     <Panel
-      title="Tests"
+      title="Test log"
       action={<span className="text-caption-1-medium text-text-secondary">{trials.length > SHOWN ? `Latest ${SHOWN} of ${trials.length}. ` : ""}Select a row to replay it.</span>}
     >
       {rows.length === 0 ? (

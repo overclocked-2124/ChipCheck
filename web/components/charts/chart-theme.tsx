@@ -21,11 +21,11 @@ export const C = {
 // MUI's palette needs real colours (it mixes them), so the tooltip surfaces are mirrored here.
 const themes = {
   light: createTheme({
-    palette: { mode: "light", background: { paper: "#ffffff" }, text: { primary: "#0a0a0a", secondary: "#737373" }, divider: "#e5e5e5" },
+    palette: { mode: "light", background: { paper: "#ffffff" }, text: { primary: "#0a0a0a", secondary: "#5f5f68" }, divider: "#e4e4e7" },
     typography: { fontFamily: "inherit" },
   }),
   dark: createTheme({
-    palette: { mode: "dark", background: { paper: "#16231c" }, text: { primary: "#fafafa", secondary: "#a3a3a3" }, divider: "#2a3a31" },
+    palette: { mode: "dark", background: { paper: "#1f2024" }, text: { primary: "#fafafa", secondary: "#a0a0a9" }, divider: "#2b2c32" },
     typography: { fontFamily: "inherit" },
   }),
 };

@@ -1,7 +1,7 @@
 /* Real board materials: each class sets the kit's shading ramp for the solids inside it. */
 .bench { --anatomy-weight: .7px; }
 .bench .iso-svg { display: block; width: 100%; height: auto; overflow: hidden; }
-.m-mat      { --anatomy-paper:#16261f; --anatomy-top:#1a2f26; --anatomy-shade-0:#0b1511; --anatomy-shade-1:#0e1a15; --anatomy-shade-2:#101f19; --anatomy-shade-3:#13231c; --anatomy-mid:#2c4a3c; --anatomy-faint:#24402f; }
+.m-mat      { --anatomy-paper:#1b1c20; --anatomy-top:#222328; --anatomy-shade-0:#0f1012; --anatomy-shade-1:#121316; --anatomy-shade-2:#16171a; --anatomy-shade-3:#1a1b1e; --anatomy-mid:#383a41; --anatomy-faint:#2f3137; }
 .m-pcb-pi   { --anatomy-paper:#12713f; --anatomy-top:#157f47; --anatomy-shade-0:#08381f; --anatomy-shade-1:#0a4627; --anatomy-shade-2:#0d5730; --anatomy-shade-3:#106839; --anatomy-mid:#0a4a29; --anatomy-faint:#2a9a60; }
 .m-pcb-nano { --anatomy-paper:#0f5f93; --anatomy-top:#126aa3; --anatomy-shade-0:#08324d; --anatomy-shade-1:#0a3f61; --anatomy-shade-2:#0c4d76; --anatomy-shade-3:#0f5a89; --anatomy-mid:#093a5a; --anatomy-faint:#3b8cc0; }
 .m-steel    { --anatomy-paper:#c9ced3; --anatomy-top:#d8dde1; --anatomy-shade-0:#7c848b; --anatomy-shade-1:#8f979e; --anatomy-shade-2:#a6adb4; --anatomy-shade-3:#bcc2c8; --anatomy-mid:#646c73; --anatomy-faint:#eef1f3; }
@@ -17,19 +17,19 @@
 .m-led0     { --anatomy-paper:#3f7ee8; --anatomy-top:#5c95f2; --anatomy-shade-0:#1d3f80; --anatomy-shade-1:#244e9c; --anatomy-shade-2:#2c5fb9; --anatomy-shade-3:#356fd2; --anatomy-mid:#1d3f80; --led:#4d90ff; }
 .m-led1     { --anatomy-paper:#25a85a; --anatomy-top:#37c06d; --anatomy-shade-0:#0f5229; --anatomy-shade-1:#146634; --anatomy-shade-2:#197b40; --anatomy-shade-3:#1f914c; --anatomy-mid:#0f5229; --led:#35f08a; }
 .m-led2     { --anatomy-paper:#e0b21c; --anatomy-top:#f2c732; --anatomy-shade-0:#7a600a; --anatomy-shade-1:#94750e; --anatomy-shade-2:#ae8a12; --anatomy-shade-3:#c79e17; --anatomy-mid:#7a600a; --led:#ffd83a; }
-.m-led3     { --anatomy-paper:#8b55e6; --anatomy-top:#a06ef2; --anatomy-shade-0:#3f1f80; --anatomy-shade-1:#4f289c; --anatomy-shade-2:#6033b9; --anatomy-shade-3:#7444d2; --anatomy-mid:#3f1f80; --led:#b98cff; }
+.m-led3     { --anatomy-paper:#b4559b; --anatomy-top:#c86bb0; --anatomy-shade-0:#5c2750; --anatomy-shade-1:#722f62; --anatomy-shade-2:#883a76; --anatomy-shade-3:#9f478a; --anatomy-mid:#5c2750; --led:#f58ad8; }
 .m-ledout   { --anatomy-paper:#e9eef0; --anatomy-top:#f6f9fa; --anatomy-shade-0:#8c979c; --anatomy-shade-1:#a3adb2; --anatomy-shade-2:#bac3c7; --anatomy-shade-3:#d1d8db; --anatomy-mid:#7c878c; --led:#ffffff; }
-.bench .g0 { stop-color:#4d90ff } .bench .g1 { stop-color:#35f08a } .bench .g2 { stop-color:#ffd83a } .bench .g3 { stop-color:#b98cff } .bench .gout { stop-color:#f2fbff }
+.bench .g0 { stop-color:#4d90ff } .bench .g1 { stop-color:#35f08a } .bench .g2 { stop-color:#ffd83a } .bench .g3 { stop-color:#f58ad8 } .bench .gout { stop-color:#f2fbff }
 .m-alu      { --anatomy-paper:#c3c8cd; --anatomy-top:#d3d7db; --anatomy-shade-0:#6f767c; --anatomy-shade-1:#848b91; --anatomy-shade-2:#9aa1a7; --anatomy-shade-3:#afb5ba; --anatomy-mid:#5d646a; --anatomy-faint:#e6e9ec; }
 .bench .key { fill:#2a2e33; stroke:#1b1e22; stroke-width:.4px } .bench .trackpad { fill:#b7bcc1; stroke:#9aa0a6; stroke-width:.5px }
 .bench .lid-side { fill:#8f969c } .bench .lid-top { fill:#d8dcdf } .bench .lid-bezel { fill:#15181b; stroke:#5d646a; stroke-width:.6px }
-.bench .lid-screen { fill:#0d1713 } .bench .lap-port { fill:#1b1e22; stroke:#5d646a; stroke-width:.4px }
-.bench .ui-accent { fill:#12955a } .bench .ui-dim { fill:#1d2d24 } .bench .ui-track { fill:#1d2d24 } .bench .ui-fail { fill:#e5484d; opacity:.85 }
-.bench .ui-line { fill:none; stroke:#32c878; stroke-width:1.2px; stroke-linejoin:round }
+.bench .lid-screen { fill:#111215 } .bench .lap-port { fill:#1b1e22; stroke:#5d646a; stroke-width:.4px }
+.bench .ui-accent { fill:#6fd3a2 } .bench .ui-dim { fill:#24252a } .bench .ui-track { fill:#24252a } .bench .ui-fail { fill:#e5484d; opacity:.85 }
+.bench .ui-line { fill:none; stroke:#7fdcae; stroke-width:1.2px; stroke-linejoin:round }
 .bench .silk-dark { --anatomy-ink:#5d646a; fill:#5d646a }
-.bench .w-purple { stroke:#8b55e6 }
+.bench .w-purple { stroke:#c2599f }
 
-.bench .grid { fill:none; stroke:#26463799; stroke-width:.6px }
+.bench .grid { fill:none; stroke:#34363d99; stroke-width:.6px }
 .bench .silk text, .bench .silk-pin text { fill:#f2f6f4; font-family:var(--anatomy-mono) }
 .bench .silk-pin text { fill:#fff; font-weight:600 }
 .bench .etch text { fill:#4b5258; font-family:var(--anatomy-mono) }
@@ -72,11 +72,12 @@
 .bench .glow, .bench .core { opacity:0; transition:opacity .35s; pointer-events:none }
 .bench .dome { fill:var(--anatomy-top); stroke:var(--anatomy-mid) }
 .bench .core { fill:var(--led) } .bench .glint { fill:#ffffffb0 }
-.bench .tag rect { fill:#0c1512e6; stroke:#3b6a54; transition:fill .35s, stroke .35s } .bench .tag path { stroke:#3b6a54; fill:none } .bench .tag circle { fill:#6ce09c }
-.bench .tag text { fill:#e8fff2; font:600 11px var(--anatomy-mono) } .bench .tag .tag-pin { fill:#8fb8a3; font-size:9px }
+.bench .tag rect { fill:#141518eb; stroke:#4a4c55; transition:fill .35s, stroke .35s } .bench .tag path { stroke:#6b6e78; fill:none } .bench .tag circle { fill:#6fd3a2 }
+.bench .tag text { fill:#f4f4f5; font:600 11px var(--anatomy-mono) } .bench .tag .tag-pin { fill:#a1a1aa; font-size:9px }
 .bench .tag[data-fail] rect { fill:#b3261e; stroke:#ff8a80 } .bench .tag[data-fail] text { fill:#fff }
 .bench .alarm { opacity:0; transition:opacity .4s; fill:none; stroke:#ff5a4f; stroke-width:2.5px; pointer-events:none }
 .bench .alarm[data-fail] { opacity:1; animation:bench-alarm 1s ease-in-out infinite alternate }
 @keyframes bench-alarm { from { opacity:.35 } to { opacity:1 } }
 @media (prefers-reduced-motion: reduce) { .bench .jumper-flow, .bench .alarm, .bench .eth-flow, .bench .usb-flow { animation:none !important } }
-.bench { background:#0d1713; }
+.bench { background:#111215; }
+.bench[data-only="board"] [data-layer="away"] { display:none }

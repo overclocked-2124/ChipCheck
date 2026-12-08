@@ -20,8 +20,8 @@ import { buildScene } from "./scene";
 import "../iso/iso.css";
 import "./materials.css";
 
-type View = "signals" | "bench" | "laptop" | "nano" | "pi";
-const VIEWS: [View, string][] = [["signals", "Signals"], ["bench", "Whole setup"], ["laptop", "Laptop link"], ["nano", "Nano"], ["pi", "Pi 4"]];
+type View = "board" | "bench" | "laptop" | "nano" | "pi";
+const VIEWS: [View, string][] = [["board", "Board and Pi"], ["bench", "Whole setup"], ["laptop", "Laptop link"], ["nano", "Nano"], ["pi", "Pi 4"]];
 
 interface Props {
   trial: Trial | undefined;
@@ -47,7 +47,7 @@ export function BenchFigure({
   const scene = useMemo(() => buildScene(outputPin), [outputPin]);
   const markup = useMemo(() => ({ __html: scene.svg }), [scene]);
   const root = useRef<HTMLDivElement>(null);
-  const [view, setView] = useState<View>("signals");
+  const [view, setView] = useState<View>("board");
   const outputMeta = outputForPin(outputPin);
   const channelByPin = useMemo(() => new Map(channels.map((c) => [c.key, c])), [channels]);
 
@@ -108,7 +108,7 @@ export function BenchFigure({
     <section className="flex min-w-0 flex-col overflow-hidden rounded-3xl border border-border-button-default bg-background-primary-default">
       <header className="flex flex-wrap items-center justify-between gap-2 p-5 pb-3">
         <div className="flex items-center gap-2">
-          <h2 className="text-headline-medium">{trial ? `Live bench, test ${trial.id}` : "Live bench"}</h2>
+          <h2 className="text-headline-semibold">{trial ? `Live bench, test ${trial.id}` : "Live bench"}</h2>
           {trial && <span key={trial.outcome ?? "run"} className="animate-rise"><OutcomeChip outcome={trial.outcome} /></span>}
           {replaying && <Button variant="secondary" size="small" onClick={onLive}>Back to live</Button>}
         </div>
@@ -120,9 +120,9 @@ export function BenchFigure({
       </header>
 
       <div className="relative">
-        <div ref={root} className="bench iso" dangerouslySetInnerHTML={markup} />
+        <div ref={root} className="bench iso" data-only={view === "board" ? "board" : undefined} dangerouslySetInnerHTML={markup} />
         {trial?.output_working != null && (
-          <p key={`${trial.id}-${trial.output_working}`} role="status" className={`animate-verdict absolute top-3 left-3 rounded-xl px-3 py-1.5 text-headline-medium text-text-white shadow-lg ${trial.output_working ? "bg-accent-600" : "bg-text-error-primary"}`}>
+          <p key={`${trial.id}-${trial.output_working}`} role="status" className={`animate-verdict absolute top-3 left-3 rounded-xl px-3 py-1.5 text-headline-medium text-text-white shadow-lg ${trial.output_working ? "bg-accent-500" : "bg-text-error-primary"}`}>
             {trial.output_working ? `Pass: ${outputPin} lit` : `Fail: ${outputPin} dark`}
           </p>
         )}

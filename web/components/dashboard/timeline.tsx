@@ -32,7 +32,8 @@ export function Timeline({
 
   const tests = trials.filter(isJudged);
   const ids = tests.map((t) => t.id);
-  const starts = PHASES.map(([phase, label]) => ({ label, at: tests.find((t) => t.phase === phase)?.id })).filter((p) => p.at !== undefined && p.at !== ids[0]);
+  // The replays are only three tests wide, so their label would collide with the next one.
+  const starts = PHASES.filter(([phase]) => phase !== "confirmation").map(([phase, label]) => ({ label, at: tests.find((t) => t.phase === phase)?.id })).filter((p) => p.at !== undefined && p.at !== ids[0]);
 
   const togglePin = (key: string) => {
     const cur = new Set<string>(activeChannels.map((c) => c.key));
@@ -79,7 +80,7 @@ export function Timeline({
           height={280}
           skipAnimation={!animate}
           margin={{ left: 0, right: 12, top: 12, bottom: 0 }}
-          xAxis={[{ data: ids, scaleType: "linear", min: ids[0], max: ids.at(-1), label: "Test", valueFormatter: (v: number) => `${v}` }]}
+          xAxis={[{ height: 52, data: ids, scaleType: "linear", min: ids[0], max: ids.at(-1), label: "Test", valueFormatter: (v: number) => `${v}` }]}
           yAxis={[{ min: 0, max: V_MAX, label: "Level (V)", width: 48 }]}
           grid={{ horizontal: true }}
           series={activeChannels.map((c) => ({
@@ -100,7 +101,6 @@ export function Timeline({
           {selected && isJudged(selected) && <ChartsReferenceLine x={selected.id} lineStyle={{ stroke: "var(--color-text-primary)", strokeDasharray: "none" }} />}
         </LineChart>
       )}
-      <p className="text-caption-1-medium text-text-secondary">Click anywhere on the chart to replay that test on the bench.</p>
     </Panel>
   );
 }

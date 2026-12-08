@@ -9,6 +9,7 @@ import { ACTIVE, channelsForOutput, initialState, reduce, type Devices } from "@
 import { createSimSource } from "@/lib/sim";
 import { createLiveSource } from "@/lib/source";
 import { BenchFigure } from "@/components/bench/bench-figure";
+import Link from "next/link";
 import { RiCpuLine } from "@remixicon/react";
 import { ChartTheme } from "@/components/charts/chart-theme";
 import { FaultWindow } from "./analytics";
@@ -54,7 +55,7 @@ export function Dashboard() {
         <header className="flex flex-wrap items-center justify-between gap-3">
           <div className="flex flex-wrap items-center gap-3">
             <span aria-hidden className="flex size-9 items-center justify-center rounded-xl bg-accent-500 text-text-white"><RiCpuLine className="size-5" /></span>
-            <h1 className="text-title-2-medium">ChipCheck</h1>
+            <h1 className="text-title-2-semibold">ChipCheck</h1>
             {source.simulated && <Chip color="yellow" variant="caption">Simulated data</Chip>}
           </div>
           <div className="flex flex-wrap items-center gap-2">
@@ -66,6 +67,7 @@ export function Dashboard() {
                 </Chip>
               );
             })}
+            <Link href="/gallery" className="px-2 text-body-medium text-(--accent-ink) underline-offset-4 hover:underline">Chart gallery</Link>
             <ThemeToggle appearance="segmented" size="small" />
           </div>
         </header>
@@ -118,5 +120,14 @@ export function Dashboard() {
         )}
       </main>
     </ChartTheme>
+  );
+}
+
+function Group({ title, note }: { title: string; note: string }) {
+  return (
+    <div className="mt-8 border-b border-border-button-default pb-3">
+      <h2 className="border-l-4 border-accent-500 pl-3 text-title-1-semibold">{title}</h2>
+      <p className="pl-4 text-body-regular text-text-secondary">{note}</p>
+    </div>
   );
 }

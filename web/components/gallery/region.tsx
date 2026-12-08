@@ -9,7 +9,7 @@ import { RadarChart } from "@mui/x-charts/RadarChart";
 import { BarChart } from "@mui/x-charts/BarChart";
 import { C, chartSx } from "@/components/charts/chart-theme";
 import { PINS, V_MAX, band, heat, inside, share, volts, type Run } from "./data";
-import { GRID, L, Svg, T, W } from "./kit";
+import { GRID, L, Legend, Svg, T, W } from "./kit";
 
 const names = PINS.map((p) => p.name);
 const lows = (run: Run) => run.region.map(([lo]) => +volts(lo).toFixed(2));
@@ -22,7 +22,7 @@ export function RangeBars({ run }: { run: Run }) {
       layout="horizontal"
       margin={{ left: 0, right: 16, bottom: 0 }}
       yAxis={[{ data: names, scaleType: "band", width: 64 }]}
-      xAxis={[{ min: 0, max: V_MAX, label: "Level (V)" }]}
+      xAxis={[{ height: 52, min: 0, max: V_MAX, label: "Level (V)" }]}
       series={[{ type: "rangeBar", data: run.region.map(([lo, hi]) => [+volts(lo).toFixed(2), +volts(hi).toFixed(2)] as [number, number]), label: "Failing range", color: C.fail, valueFormatter: (v) => (v ? `${v[0]} to ${v[1]} V` : "") }]}
       grid={{ vertical: true }}
       borderRadius={6}
@@ -32,18 +32,25 @@ export function RangeBars({ run }: { run: Run }) {
 }
 
 export function RangeRings({ run }: { run: Run }) {
-  const lo = lows(run);
+  const lo = lows(run), hi = highs(run);
+  const grey = "var(--ring-pass)";
+  const wide = (v: number | null) => (v === null ? null : `${v.toFixed(2)} V wide`);
   return (
-    <RadialBarChart
-      height={320}
-      radiusAxis={[{ scaleType: "band", data: names, minRadius: 40 }]}
-      rotationAxis={[{ min: 0, max: V_MAX, startAngle: 0, endAngle: 270 }]}
-      series={[
-        { layout: "horizontal", data: lo, stack: "r", color: "var(--color-background-tertiary-default)", label: "Below range (V)" },
-        { layout: "horizontal", data: highs(run).map((hi, i) => +(hi - lo[i]).toFixed(2)), stack: "r", color: C.fail, label: "Failing width (V)" },
-      ]}
-      grid={{ rotation: true }}
-    />
+    <>
+      <RadialBarChart
+        height={340}
+        hideLegend
+        margin={{ left: 120, right: 8, top: 28, bottom: 32 }}
+        radiusAxis={[{ scaleType: "band", data: names.map((n, i) => `${n}  ${lo[i].toFixed(2)} to ${hi[i].toFixed(2)} V`), minRadius: 36 }]}
+        rotationAxis={[{ min: 0, max: V_MAX, startAngle: 0, endAngle: 270, valueFormatter: (v: number) => `${v} V` }]}
+        series={[
+          { layout: "horizontal", data: lo, stack: "r", color: grey, label: "Passes below", valueFormatter: wide },
+          { layout: "horizontal", data: hi.map((h, i) => +(h - lo[i]).toFixed(2)), stack: "r", color: C.fail, label: "Fails", valueFormatter: wide },
+          { layout: "horizontal", data: hi.map((h) => +(V_MAX - h).toFixed(2)), stack: "r", color: grey, label: "Passes above", valueFormatter: wide },
+        ]}
+      />
+      <Legend items={[["var(--color-text-error-primary)", "Fails"], [grey, "Passes"]]} />
+    </>
   );
 }
 
@@ -58,7 +65,7 @@ export function FailRadar({ run }: { run: Run }) {
       radar={{ metrics: names.map((name) => ({ name, min: 0, max: V_MAX })) }}
       series={[
         { label: "Upper edge", data: highs(run), color: C.fail, fillArea: true },
-        { label: "Lower edge", data: lows(run), color: "var(--color-chart-9)", fillArea: true },
+        { label: "Lower edge", data: lows(run), color: "var(--color-accent-500)", fillArea: true },
         { label: "Average passing level", data: mean, color: C.muted },
       ]}
       sx={chartSx}
@@ -84,10 +91,10 @@ export function PolarShare({ run }: { run: Run }) {
 
 export function AndFunnel({ run }: { run: Run }) {
   let rows = run.search;
-  const steps = [{ value: rows.length, label: "All search tests", color: "var(--color-accent-800)" }];
+  const steps = [{ value: rows.length, label: "All search tests", color: "var(--color-chart-9)" }];
   PINS.forEach((p, i) => {
     rows = rows.filter((r) => inside(run, r, i));
-    steps.push({ value: rows.length, label: `+ ${p.name} in range`, color: i === 3 ? "var(--color-text-error-primary)" : `var(--color-accent-${700 - i * 100})` });
+    steps.push({ value: rows.length, label: `+ ${p.name} in range`, color: i === 3 ? "var(--color-text-error-primary)" : `color-mix(in srgb, var(--color-chart-9) ${85 - i * 15}%, var(--color-background-primary-default))` });
   });
   return (
     <>
