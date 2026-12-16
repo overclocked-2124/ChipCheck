@@ -1,0 +1,43 @@
+{
+  "scope": "Synthetic signatures and seeds 1001\u20131020 only. Logic and unknown are expected to remain unresolved.",
+  "campaigns": 180,
+  "top1_with_abstention": 0.6444444444444445,
+  "top3_with_abstention": 1.0,
+  "unresolved_rate": 0.5777777777777777,
+  "calibration_n": 140,
+  "confusion": {
+    "timer": {
+      "unresolved": 7,
+      "timer": 13
+    },
+    "zero": {
+      "unresolved": 20
+    },
+    "one": {
+      "unresolved": 20
+    },
+    "port": {
+      "unresolved": 9,
+      "port": 11
+    },
+    "bridge": {
+      "bridge": 19,
+      "unresolved": 1
+    },
+    "adc": {
+      "adc": 18,
+      "unresolved": 2
+    },
+    "intermittent": {
+      "intermittent": 15,
+      "unresolved": 5
+    },
+    "logic": {
+      "unresolved": 20
+    },
+    "unknown": {
+      "unresolved": 20
+    }
+  },
+  "top_label_ece_10_bins_instrumented_only": 0.3812652227683875
+}

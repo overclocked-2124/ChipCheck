@@ -1,0 +1,754 @@
+{
+  "reference": "Classic Nano · ATmega328P · 32-pin TQFP top view",
+  "sources": [
+    "https://www.microchip.com/bin/mchp/product-ds.ATmega328P.pdf",
+    "https://docs.arduino.cc/hardware/nano/",
+    "https://docs.arduino.cc/learn/hardware/nano-pcb-guide/"
+  ],
+  "blocks": {
+    "flash": {
+      "label": "Flash",
+      "description": "Program storage",
+      "registers": [
+        "SPMCSR"
+      ],
+      "xywh": [
+        225,
+        75,
+        150,
+        62
+      ]
+    },
+    "cpu": {
+      "label": "AVR CPU / ALU",
+      "description": "Instruction execution",
+      "registers": [
+        "SREG",
+        "SP"
+      ],
+      "xywh": [
+        394,
+        75,
+        166,
+        112
+      ]
+    },
+    "reg": {
+      "label": "Register file",
+      "description": "Working registers",
+      "registers": [
+        "R0–R31"
+      ],
+      "xywh": [
+        578,
+        75,
+        115,
+        52
+      ]
+    },
+    "sram": {
+      "label": "SRAM",
+      "description": "Data memory",
+      "registers": [
+        "SP"
+      ],
+      "xywh": [
+        578,
+        141,
+        115,
+        46
+      ]
+    },
+    "eeprom": {
+      "label": "EEPROM",
+      "description": "Persistent storage",
+      "registers": [
+        "EEAR",
+        "EEDR",
+        "EECR"
+      ],
+      "xywh": [
+        225,
+        147,
+        150,
+        40
+      ]
+    },
+    "bus": {
+      "label": "Internal data bus",
+      "description": "CPU and peripheral access",
+      "registers": [],
+      "xywh": [
+        225,
+        224,
+        468,
+        27
+      ]
+    },
+    "t0": {
+      "label": "Timer / Counter 0",
+      "description": "OC0A / OC0B",
+      "registers": [
+        "TCCR0A",
+        "TCCR0B",
+        "TCNT0",
+        "OCR0A",
+        "OCR0B"
+      ],
+      "xywh": [
+        208,
+        283,
+        149,
+        55
+      ]
+    },
+    "t1": {
+      "label": "Timer / Counter 1",
+      "description": "OC1A / OC1B",
+      "registers": [
+        "TCCR1A",
+        "TCCR1B",
+        "TCNT1",
+        "OCR1A",
+        "OCR1B"
+      ],
+      "xywh": [
+        370,
+        283,
+        149,
+        55
+      ]
+    },
+    "t2": {
+      "label": "Timer / Counter 2",
+      "description": "OC2A / OC2B",
+      "registers": [
+        "TCCR2A",
+        "TCCR2B",
+        "TCNT2",
+        "OCR2A",
+        "OCR2B"
+      ],
+      "xywh": [
+        532,
+        283,
+        149,
+        55
+      ]
+    },
+    "adc": {
+      "label": "ADC",
+      "description": "10-bit converter",
+      "registers": [
+        "ADCSRA",
+        "ADCSRB",
+        "ADCL",
+        "ADCH"
+      ],
+      "xywh": [
+        208,
+        356,
+        149,
+        56
+      ]
+    },
+    "mux": {
+      "label": "Analog multiplexer",
+      "description": "ADC0–ADC7 selection",
+      "registers": [
+        "ADMUX"
+      ],
+      "xywh": [
+        208,
+        427,
+        149,
+        45
+      ]
+    },
+    "spi": {
+      "label": "SPI",
+      "description": "Serial peripheral interface",
+      "registers": [
+        "SPCR",
+        "SPSR",
+        "SPDR"
+      ],
+      "xywh": [
+        370,
+        356,
+        100,
+        56
+      ]
+    },
+    "twi": {
+      "label": "TWI / I²C",
+      "description": "Two-wire interface",
+      "registers": [
+        "TWBR",
+        "TWCR",
+        "TWSR",
+        "TWDR",
+        "TWAR",
+        "TWAMR"
+      ],
+      "xywh": [
+        481,
+        356,
+        100,
+        56
+      ]
+    },
+    "uart": {
+      "label": "USART",
+      "description": "Async serial on the classic Nano",
+      "registers": [
+        "UCSR0A",
+        "UCSR0B",
+        "UCSR0C",
+        "UBRR0",
+        "UDR0"
+      ],
+      "xywh": [
+        592,
+        356,
+        100,
+        56
+      ]
+    },
+    "portb": {
+      "label": "GPIO Port B",
+      "description": "D8–D13",
+      "registers": [
+        "PINB",
+        "DDRB",
+        "PORTB"
+      ],
+      "xywh": [
+        370,
+        427,
+        100,
+        45
+      ]
+    },
+    "portc": {
+      "label": "GPIO Port C",
+      "description": "A0–A5",
+      "registers": [
+        "PINC",
+        "DDRC",
+        "PORTC"
+      ],
+      "xywh": [
+        481,
+        427,
+        100,
+        45
+      ]
+    },
+    "portd": {
+      "label": "GPIO Port D",
+      "description": "D0–D7",
+      "registers": [
+        "PIND",
+        "DDRD",
+        "PORTD"
+      ],
+      "xywh": [
+        592,
+        427,
+        100,
+        45
+      ]
+    },
+    "clock": {
+      "label": "Clock",
+      "description": "Oscillator and prescaling",
+      "registers": [
+        "CLKPR",
+        "OSCCAL"
+      ],
+      "xywh": [
+        112,
+        75,
+        95,
+        62
+      ]
+    },
+    "irq": {
+      "label": "Interrupts",
+      "description": "Interrupt vectors and masking",
+      "registers": [
+        "EIMSK",
+        "EICRA",
+        "PCICR",
+        "PCMSK0",
+        "PCMSK1",
+        "PCMSK2"
+      ],
+      "xywh": [
+        112,
+        147,
+        95,
+        40
+      ]
+    },
+    "reset": {
+      "label": "Reset / Power",
+      "description": "Power-on, brownout and reset",
+      "registers": [
+        "MCUSR",
+        "MCUCR",
+        "WDTCSR"
+      ],
+      "xywh": [
+        112,
+        199,
+        95,
+        52
+      ]
+    },
+    "logic": {
+      "label": "Firmware logic",
+      "description": "Seeded condition in software",
+      "registers": [],
+      "xywh": [
+        713,
+        75,
+        105,
+        78
+      ]
+    }
+  },
+  "links": [
+    [
+      "bus",
+      "flash",
+      "register access"
+    ],
+    [
+      "bus",
+      "reg",
+      "register access"
+    ],
+    [
+      "bus",
+      "sram",
+      "register access"
+    ],
+    [
+      "bus",
+      "eeprom",
+      "register access"
+    ],
+    [
+      "bus",
+      "t0",
+      "register access"
+    ],
+    [
+      "bus",
+      "t1",
+      "register access"
+    ],
+    [
+      "bus",
+      "t2",
+      "register access"
+    ],
+    [
+      "bus",
+      "adc",
+      "register access"
+    ],
+    [
+      "bus",
+      "mux",
+      "register access"
+    ],
+    [
+      "bus",
+      "spi",
+      "register access"
+    ],
+    [
+      "bus",
+      "twi",
+      "register access"
+    ],
+    [
+      "bus",
+      "uart",
+      "register access"
+    ],
+    [
+      "bus",
+      "portb",
+      "register access"
+    ],
+    [
+      "bus",
+      "portc",
+      "register access"
+    ],
+    [
+      "bus",
+      "portd",
+      "register access"
+    ],
+    [
+      "bus",
+      "clock",
+      "register access"
+    ],
+    [
+      "bus",
+      "irq",
+      "register access"
+    ],
+    [
+      "bus",
+      "reset",
+      "register access"
+    ],
+    [
+      "cpu",
+      "bus",
+      "data transfers"
+    ],
+    [
+      "cpu",
+      "logic",
+      "runs firmware"
+    ],
+    [
+      "adc",
+      "mux",
+      "analog selection"
+    ],
+    [
+      "cpu",
+      "irq",
+      "interrupt vector"
+    ],
+    [
+      "clock",
+      "cpu",
+      "clock supply"
+    ],
+    [
+      "reset",
+      "cpu",
+      "reset supervision"
+    ]
+  ],
+  "pins": [
+    {
+      "package": 1,
+      "signal": "PD3",
+      "alias": "D3",
+      "functions": {
+        "portd": "GPIO",
+        "t2": "OC2B"
+      },
+      "analog_only": false
+    },
+    {
+      "package": 2,
+      "signal": "PD4",
+      "alias": "D4",
+      "functions": {
+        "portd": "GPIO"
+      },
+      "analog_only": false
+    },
+    {
+      "package": 3,
+      "signal": "GND",
+      "alias": null,
+      "functions": {
+        "reset": "GND"
+      },
+      "analog_only": false
+    },
+    {
+      "package": 4,
+      "signal": "VCC",
+      "alias": null,
+      "functions": {
+        "reset": "VCC"
+      },
+      "analog_only": false
+    },
+    {
+      "package": 5,
+      "signal": "GND",
+      "alias": null,
+      "functions": {
+        "reset": "GND"
+      },
+      "analog_only": false
+    },
+    {
+      "package": 6,
+      "signal": "VCC",
+      "alias": null,
+      "functions": {
+        "reset": "VCC"
+      },
+      "analog_only": false
+    },
+    {
+      "package": 7,
+      "signal": "PB6",
+      "alias": null,
+      "functions": {
+        "clock": "XTAL1"
+      },
+      "analog_only": false
+    },
+    {
+      "package": 8,
+      "signal": "PB7",
+      "alias": null,
+      "functions": {
+        "clock": "XTAL2"
+      },
+      "analog_only": false
+    },
+    {
+      "package": 9,
+      "signal": "PD5",
+      "alias": "D5",
+      "functions": {
+        "portd": "GPIO",
+        "t0": "OC0B"
+      },
+      "analog_only": false
+    },
+    {
+      "package": 10,
+      "signal": "PD6",
+      "alias": "D6",
+      "functions": {
+        "portd": "GPIO",
+        "t0": "OC0A"
+      },
+      "analog_only": false
+    },
+    {
+      "package": 11,
+      "signal": "PD7",
+      "alias": "D7",
+      "functions": {
+        "portd": "GPIO"
+      },
+      "analog_only": false
+    },
+    {
+      "package": 12,
+      "signal": "PB0",
+      "alias": "D8",
+      "functions": {
+        "portb": "GPIO"
+      },
+      "analog_only": false
+    },
+    {
+      "package": 13,
+      "signal": "PB1",
+      "alias": "D9",
+      "functions": {
+        "portb": "GPIO",
+        "t1": "OC1A"
+      },
+      "analog_only": false
+    },
+    {
+      "package": 14,
+      "signal": "PB2",
+      "alias": "D10",
+      "functions": {
+        "portb": "GPIO",
+        "t1": "OC1B",
+        "spi": "SS"
+      },
+      "analog_only": false
+    },
+    {
+      "package": 15,
+      "signal": "PB3",
+      "alias": "D11",
+      "functions": {
+        "portb": "GPIO",
+        "t2": "OC2A",
+        "spi": "MOSI"
+      },
+      "analog_only": false
+    },
+    {
+      "package": 16,
+      "signal": "PB4",
+      "alias": "D12",
+      "functions": {
+        "portb": "GPIO",
+        "spi": "MISO"
+      },
+      "analog_only": false
+    },
+    {
+      "package": 17,
+      "signal": "PB5",
+      "alias": "D13",
+      "functions": {
+        "portb": "GPIO",
+        "spi": "SCK"
+      },
+      "analog_only": false
+    },
+    {
+      "package": 18,
+      "signal": "AVCC",
+      "alias": null,
+      "functions": {
+        "reset": "AVCC"
+      },
+      "analog_only": false
+    },
+    {
+      "package": 19,
+      "signal": "ADC6",
+      "alias": "A6",
+      "functions": {
+        "mux": "ADC6"
+      },
+      "analog_only": true
+    },
+    {
+      "package": 20,
+      "signal": "AREF",
+      "alias": null,
+      "functions": {
+        "adc": "reference"
+      },
+      "analog_only": false
+    },
+    {
+      "package": 21,
+      "signal": "GND",
+      "alias": null,
+      "functions": {
+        "reset": "GND"
+      },
+      "analog_only": false
+    },
+    {
+      "package": 22,
+      "signal": "ADC7",
+      "alias": "A7",
+      "functions": {
+        "mux": "ADC7"
+      },
+      "analog_only": true
+    },
+    {
+      "package": 23,
+      "signal": "PC0",
+      "alias": "A0",
+      "functions": {
+        "portc": "GPIO",
+        "mux": "ADC0"
+      },
+      "analog_only": false
+    },
+    {
+      "package": 24,
+      "signal": "PC1",
+      "alias": "A1",
+      "functions": {
+        "portc": "GPIO",
+        "mux": "ADC1"
+      },
+      "analog_only": false
+    },
+    {
+      "package": 25,
+      "signal": "PC2",
+      "alias": "A2",
+      "functions": {
+        "portc": "GPIO",
+        "mux": "ADC2"
+      },
+      "analog_only": false
+    },
+    {
+      "package": 26,
+      "signal": "PC3",
+      "alias": "A3",
+      "functions": {
+        "portc": "GPIO",
+        "mux": "ADC3"
+      },
+      "analog_only": false
+    },
+    {
+      "package": 27,
+      "signal": "PC4",
+      "alias": "A4",
+      "functions": {
+        "portc": "GPIO",
+        "mux": "ADC4",
+        "twi": "SDA"
+      },
+      "analog_only": false
+    },
+    {
+      "package": 28,
+      "signal": "PC5",
+      "alias": "A5",
+      "functions": {
+        "portc": "GPIO",
+        "mux": "ADC5",
+        "twi": "SCL"
+      },
+      "analog_only": false
+    },
+    {
+      "package": 29,
+      "signal": "PC6",
+      "alias": "RESET",
+      "functions": {
+        "reset": "PC6"
+      },
+      "analog_only": false
+    },
+    {
+      "package": 30,
+      "signal": "PD0",
+      "alias": "D0",
+      "functions": {
+        "portd": "GPIO",
+        "uart": "RXD"
+      },
+      "analog_only": false
+    },
+    {
+      "package": 31,
+      "signal": "PD1",
+      "alias": "D1",
+      "functions": {
+        "portd": "GPIO",
+        "uart": "TXD"
+      },
+      "analog_only": false
+    },
+    {
+      "package": 32,
+      "signal": "PD2",
+      "alias": "D2",
+      "functions": {
+        "portd": "GPIO"
+      },
+      "analog_only": false
+    }
+  ]
+}

@@ -1,0 +1,46 @@
+﻿<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>ChipCheck Atlas</title><link rel="stylesheet" href="style.css">
+<script defer src="atlas.js"></script>
+</head>
+<body>
+<header><div><span class="mark">CC</span><strong>ChipCheck Atlas</strong><small>ARCHITECTURE DIAGNOSTICS</small></div>
+<button id="presentation">Fullscreen</button></header>
+<section class="controls">
+<label>Source<select id="mode"><option value="lab">Fault injection laboratory</option><option value="live">Live ChipCheck · read only</option><option value="replay">Campaign replay · read only</option></select></label>
+<label id="labset">Synthetic scenario<select id="scenario"></select></label>
+<label id="seedset">Seed<input id="seed" type="number" value="42" min="0" max="4294967295"></label>
+<label id="backendset" hidden>Backend URL<input id="backend" value="http://127.0.0.1:8000"></label>
+<label id="campaignset" hidden>Campaign<select id="campaign"></select></label>
+<button id="load">Load scenario</button><button id="connect" hidden>Refresh connection</button>
+<label>Unknown prior<input id="prior" type="number" min=".01" max=".99" step=".01" value=".24"></label>
+</section>
+<div class="status" id="status" role="status">Synthetic instrumentation · Classic Nano reference</div>
+<main>
+<section class="map" aria-label="Interactive architecture">
+<div class="toolbar"><strong>ATmega328P <span> / LOGICAL FLOORPLAN</span></strong>
+<label>Layer <select id="layer"><option value="architecture">Architecture</option><option value="probability">Hypotheses</option><option value="ml">Pin sensitivity</option><option value="trace">Signal tracing</option><option value="uncertainty">Uncertainty</option><option value="coverage">Coverage</option><option value="accumulation">Evidence accumulation</option></select></label>
+<label>View <select id="view"><option value="die">Die</option><option value="package">Package</option><option value="board">Nano board</option><option value="3d">3D inspection</option></select></label>
+<button id="reset">Reset view</button></div>
+<div id="viewport"><svg id="map" viewBox="0 0 940 600" role="group" aria-label="Conceptual chip map"></svg><canvas id="model" hidden aria-label="Rotatable conceptual package"></canvas></div>
+<div class="legend" id="legend"></div>
+</section>
+<aside>
+<div class="aside-head"><span class="eyebrow">DIAGNOSTIC READOUT</span><strong id="resolution">Awaiting observations</strong></div>
+<section id="selection"></section>
+<section><h2>Competing hypotheses</h2><div id="ranking"></div></section>
+<section><h2>Next discriminating checks</h2><div id="recommend"></div></section>
+</aside>
+</main>
+<section class="instruments">
+<div class="toolbar"><strong>TRIAL INSTRUMENTATION</strong><button id="play">Play</button>
+<label>Speed <select id="speed"><option value="900">0.5×</option><option value="450" selected>1×</option><option value="180">2.5×</option></select></label>
+<button id="step">Step</button><button id="end">Latest</button><button id="reveal">Reveal synthetic truth</button>
+<strong id="counter">0 / 0</strong></div>
+<label class="scrub">Evidence cursor<input id="cursor" type="range" min="0" max="0" value="0"></label>
+<canvas id="timeline" height="116" aria-label="Verdict sequence and diagnostic entropy history"></canvas>
+<div class="details"><section><h2>Current trial</h2><pre id="trial"></pre></section><section><h2>Predictive model</h2><div id="ml"></div></section></div>
+</section>
+</body></html>
