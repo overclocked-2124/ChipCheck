@@ -1,9 +1,41 @@
-# ChipCheck Website Suggestions & Arduino Fault-Bridge Handoff
+# ChipCheck website suggestions and Arduino bridge
 
-**Status:** Design & Implementation Handoff (Ready for Review & Engineering)  
-**Target Area:** `web/`, `backend/`, `raspberry_code/`, `nano_code/`  
-**Related Handoff:** [`docs/ml-active-learning-handoff.md`](./ml-active-learning-handoff.md) (17D Active Learning, Attribution, & Benchmark Suite)  
-**Goal:** Make realistic multi-mode hardware faults **configurable directly from the ChipCheck website** while guaranteeing a **built-in General Default Fault** whenever no website override is supplied—and define the cleanest, safest bridge from the Website all the way down to the Arduino Nano controller.
+**Living backlog · Sumukha adds suggestions here · The implementing teammate or their agent maintains the status in this file.**
+
+Keep this file across releases. The register below is the source of truth for progress. The design notes below it describe intended behaviour. An API example or a checked-in plan does not establish implementation. Coordinate the ML contract with [Sutej’s implementation handoff](./handoff/sutej-ml-implementation.md).
+
+## Instructions for the implementing agent
+
+1. Read this file and [web/AGENTS.md](../web/AGENTS.md) before starting. Reconcile the relevant rows with current code and tests. Preserve new suggestions, prior evidence and unrelated edits. If an idea appears below without an ID, add it to the register before starting.
+2. Append each new suggestion with the next unused WEB number, an observable acceptance check and status **Proposed**. Keep IDs stable. Split independent work into separate rows. Link replacements when superseding a suggestion.
+3. When taking work, set **In progress** and record owner and date. Use **Partial** for a working subset, **Blocked** for an external dependency and **Deferred** for a deliberate postponement. Record exactly what remains and who or what can unblock it.
+4. **Update the matching row in the same change as the implementation.** Set **Implemented** when the described code is present and list unrun checks. Set **Verified** only after the acceptance check passes in its stated environment. Add the evidence entry below with a commit or PR when available, files, commands, observed result, and any remaining gap. Update the verification checklist too. Reopen regressions. Never delete completed suggestions.
+5. Distinguish local simulation, seeded Nano firmware, independent target measurements and production deployment. A mock cannot verify a physical bridge. For UI work exercise the real flow and inspect screenshots at 390, 768, 1440 and a large desktop width. Check keyboard, focus, errors and reduced motion. In the handback list changed IDs, verification and remaining work.
+
+## Suggestion register
+
+| ID | Status | Suggestion and acceptance check | Owner / evidence or dependency |
+|---|---|---|---|
+| WEB-01 | Proposed | Show the active input map, output, supported levels and source. Changing output invalidates old analysis. Label drive codes separately from measurements. | Board capabilities and ML-01 |
+| WEB-02 | Proposed | Apply, inspect and reset profiles through the bridge. Test boot default, maximum payload, invalid input, reconnect and profile readback on the Nano. | Sections 2–3 |
+| WEB-03 | Proposed | Prevent profile edits, output changes and manual writes during a run. Reject stale state and show pending, failed and acknowledged sync distinctly. | Backend and Pi lock |
+| WEB-04 | Proposed | Build profile presets and editor. Exercise every supported rule, reset, validation and simulator parity. | WEB-02, section 4.1 |
+| WEB-05 | Proposed | Hide the fixture from planner and observer responses until explicit post-run reveal. Verify via network inspection and immutable run snapshot. | WEB-04, ML-02 |
+| WEB-06 | Proposed | Expose available planners, total calls and phase. Verify legacy runs, cold start, cancellation and no-failure state. | ML-03 |
+| WEB-07 | Proposed | Show ranked channels separately from measured removal checks. Replay one failing and one passing pattern with linked trial IDs. | ML-04 |
+| WEB-08 | Proposed | Render a two-pin prediction slice. Only matching fixed-coordinate trials can appear as measured points. | ML-05 |
+| WEB-09 | Proposed | Freeze a prediction then verify it manually once on an idle bench. Reject stale revisions and duplicate execution. | ML-05 |
+| WEB-10 | Proposed | Load benchmark artifacts by source and budget with counts, intervals and misses. Handle absent data without placeholder wins. | ML-06 |
+| WEB-11 | Proposed | Replay ordered actions from reset and show requested versus measured timings and reverse-order control. | ML-07 and timing support |
+| WEB-12 | Proposed | Show evidence-linked reports and reviewable test drafts. Demonstrate missing evidence, invalid proposals and template fallback. | ML-09 |
+| WEB-13 | Proposed | Preserve a clearly labelled disconnected demo. Disable unsupported capabilities and never replace lost hardware mid-run. | Section 4.3 |
+
+## Implementation evidence
+
+Append one entry per change. No feature has been signed off by this planning update. Use this format and replace the example fields.
+
+> WEB-ID · date · owner · status · commit/PR or changed files
+> Environment and check performed · observed result · evidence link · remaining work
 
 ---
 
@@ -23,7 +55,7 @@ Right now, the Arduino Nano firmware ([`Nano18PinFaultController.ino:46-47`](../
 3. **Strict Planner Blindness Firewall (Critical for Scientific Honesty):**
    - The website-configured fault profile is **bench/DUT physics configuration only**—it represents the ground-truth defect inside the Device Under Test.
    - **Rule:** The backend MUST **never** pass the active fault profile into `ExperimentContract`, `run_sutej2_search`, `run_active_ml_search`, or any ML planner. The planner sees only the 17 pin bounds (`0.0–3.3 V`) and trial outcomes returned by the Nano/simulator.
-   - *(Optional Evaluator Mode)*: Post-campaign, the backend may compare the planner's discovered boundary / causal pins against the active fault profile **strictly for read-only scoring** (Boundary F1, IoU, Pin Attribution Recall) and for an explicit **"Reveal Ground Truth"** overlay in the UI.
+   - *(Optional Evaluator Mode)*: Post-campaign, the backend may compare the planner's discovered boundary / ranked pins against the active fault profile **strictly for read-only scoring** (Boundary F1, IoU, Pin Attribution Recall) and for an explicit **"Reveal Ground Truth"** overlay in the UI.
 
 ---
 
@@ -51,9 +83,9 @@ Reuse the exact same pattern already proven by dynamic output-pin reconfiguratio
 
 - **Pros:**
   - **Zero new hardware or wiring**; works over the existing USB serial link.
-  - **Physical DUT authenticity:** The Arduino Nano itself evaluates the active fault law in real time and physically turns the testing/output LED OFF/ON—the Pi is strictly a transport bridge, not faking verdicts.
-  - **Tiny SRAM footprint on Nano:** Fixed-size C structs for all fault modes fit in **< 160 bytes of SRAM** (safe even on a classic ATmega328P with 2 KB SRAM, and trivial on Nano 33 IoT/BLE with 32 KB SRAM).
-  - **Identical simulator parity:** `MockNanoDriver` parses and executes the exact same fault profile object, so simulator mode and Pi hardware mode behave identically.
+  - **Seeded firmware.** The Nano computes a programmed result. Label this separately from an independently measured target response.
+  - **Memory check.** Measure static RAM, staging buffers and stack headroom on the actual board before enabling the largest profiles.
+  - **Simulator parity.** Verify integer arithmetic, edge inclusivity and noise sequences against the same golden vectors on each implementation.
 - **Key Edge Case Solved (Auto-Resync on Reset):**
   - If the Arduino Nano resets or USB reconnects, Nano boots cleanly into its compiled-in **General Default Fault**.
   - Inside `NanoSerialDriver.connect()` (right after `H -> READY` and `CFG,...`), if the Pi Bridge currently holds an active website override, it automatically re-sends `FLT,...` so the physical board never silently drifts out of sync with the UI.
@@ -70,16 +102,16 @@ Reuse the exact same pattern already proven by dynamic output-pin reconfiguratio
 
 ### 3.1 Tier 4 — Arduino Nano Serial Protocol (`Nano18PinFaultController.ino`)
 
-> **Important Buffer Constraint:** `Nano18PinFaultController.ino:59` uses `static char lineBuffer[256]`. Every `FLT,...` command below is engineered to stay well under **120 bytes** (even with 17 pins) and uses **integer fixed-point arithmetic only** (zero `atof`/`float` parsing overhead on AVR/SAMD).
+> **WEB-02 parser dependency.** The sketch has a 256-byte line buffer and a 24-field tokenizer. A 17-pin BOX takes 54 fields and MBOX takes 55. Check byte and field limits independently, including the terminator. Expand or stream the parser, reject overflow and trailing fields, and test the longest legal frame plus malformed frames. Parse signed LIN values explicitly. Never apply a truncated rule.
 
-#### New Serial Commands (100% Backward Compatible with `H`, `CFG`, `T`, `SAFE`)
+#### New Serial Commands (Preserve compatibility with `H`, `CFG`, `T`, `SAFE`)
 
 1. **Reset to General Default Fault**
    ```text
    Pi -> Nano:   FLT,DEFAULT\n
    Nano -> Pi:   FLT_OK,DEFAULT\n
    ```
-   *(General Default Fault recommendation: Keep a clean, well-documented default—either the existing `[23..232]` window across active inputs, OR a General Default Sparse 3-Pin + Margin profile configurable in the `#define` MODIFIER SECTION at the top of the `.ino` file.)*
+   Keep the existing inclusive 23–232 rule for every active input as the default. Select sparse rules explicitly.
 
 2. **Query Active Fault Mode**
    ```text
@@ -88,25 +120,25 @@ Reuse the exact same pattern already proven by dynamic output-pin reconfiguratio
    ```
    Example: `FLT_STATE,DEFAULT,1,0` or `FLT_STATE,BOX,3,0` or `FLT_STATE,LIN,4,15`.
 
-3. **Mode 1 — Sparse $k$-Pin Box (`BOX`)**  
+3. **Mode 1 — Sparse $k$-Pin Box (`BOX`)**
    Fails when all $k$ specified pins simultaneously satisfy `lo <= pwm[pin] <= hi` ($1 \le k \le 17$; unlisted pins are **don't-care**).
    ```text
    Pi -> Nano:   FLT,BOX,<k>,<pin1>,<lo1>,<hi1>,...,<pinK>,<loK>,<hiK>\n
    Nano -> Pi:   FLT_OK,BOX,<k>\n
    ```
    *Example (3-pin sparse fault on D3, D7, A4=18):*
-   `FLT,BOX,3,3,60,140,7,130,210,18,40,120\n` (41 bytes).
+   `FLT,BOX,3,3,60,140,7,130,210,18,40,120\n`.
 
-4. **Mode 2 — Coupled Power-Rail Droop (`LIN` — Non-Axis-Aligned Hyperplane)**  
+4. **Mode 2 — Coupled Power-Rail Droop (`LIN` — Non-Axis-Aligned Hyperplane)**
    Fails when $\sum_{i=1}^{k} w_i \cdot \text{pwm}[\text{pin}_i] \ge T$ where $w_i \in [-100, 100]$ (integer scaled weights) and $T \in \mathbb{Z}$ (integer threshold).
    ```text
    Pi -> Nano:   FLT,LIN,<threshold>,<k>,<pin1>,<w1>,...,<pinK>,<wK>\n
    Nano -> Pi:   FLT_OK,LIN,<k>\n
    ```
    *Example (coupled power droop across D2, D5, D8, A2=16):*
-   `FLT,LIN,5200,4,2,35,5,30,8,25,16,25\n` (37 bytes).
+   `FLT,LIN,19705,4,2,35,5,30,8,25,16,25\n`.
 
-5. **Mode 3 — Disjoint Multi-Mode Fault (`DUAL` via Safe 2-Line Transaction)**  
+5. **Mode 3 — Disjoint Multi-Mode Fault (`DUAL` via Safe 2-Line Transaction)**
    Because two boxes could exceed a single short serial line if many pins are listed, use a 2-step staged commit (fails if **Box 0 OR Box 1** matches):
    ```text
    Pi -> Nano:   FLT,MBOX,0,<k0>,<pin1>,<lo1>,<hi1>,...\n   -> FLT_OK,MBOX,0,<k0>\n
@@ -115,7 +147,7 @@ Reuse the exact same pattern already proven by dynamic output-pin reconfiguratio
    ```
    If any clause fails validation, Nano replies `ERR,BAD_FLT\n` and leaves the previously committed fault untouched (atomic swap!).
 
-6. **Mode 4 — Intermittent / Stochastic Edge Noise (`NOISE`)**  
+6. **Mode 4 — Intermittent / Stochastic Edge Noise (`NOISE`)**
    Overlays probabilistic boundary noise on the currently active `BOX` or `LIN` rule (using a fast `xorshift32` PRNG on the Nano, seedable for reproducible demos!):
    ```text
    Pi -> Nano:   FLT,NOISE,<edge_band_codes>,<flip_prob_pct>,<seed>\n
@@ -123,7 +155,7 @@ Reuse the exact same pattern already proven by dynamic output-pin reconfiguratio
    ```
    When a test vector lies within `edge_band_codes` of the active fault boundary, the verdict flips with probability `flip_prob_pct / 100` (e.g., `edge_band = 12`, `flip_prob = 20%`).
 
-7. **Mode 5 — Clean / No-Fault (`NONE`)**  
+7. **Mode 5 — Clean / No-Fault (`NONE`)**
    Never triggers a failure (verifies zero false positives during evaluator demos):
    ```text
    Pi -> Nano:   FLT,NONE\n
@@ -133,12 +165,14 @@ Reuse the exact same pattern already proven by dynamic output-pin reconfiguratio
 8. **Validation & Safety on Nano:**
    - Every pin inside `FLT,...` MUST pass `isAllowedPin(pin)` AND MUST NOT equal `outputPin` (if invalid, return `ERR,BAD_FLT_PIN\n`).
    - Every `lo <= hi <= 255` MUST hold (else `ERR,BAD_FLT_RANGE\n`).
-   - If `CFG,...` changes `outputPin` to a pin currently referenced in an active override, Nano automatically clears the conflicting override back to `DEFAULT` and notifies Pi (and Pi/Backend also prevent this conflict upfront).
+   - Reject conflicting output changes without modifying the active profile. Reset first under the same lock if explicitly requested.
    - **Optional Rich Telemetry (Phase 2 upgrade for Continuous ML):** Extend reply optionally when requested (`T2,...` or flag) to append normalized signed margin (`margin_milli`, e.g. `-125` to `+1000`) or multi-sample pass count (`pass_k/M`), keeping the default `R,<id>,<P|F>,...` format 100% untouched for backward compatibility.
 
 ---
 
 ### 3.2 Tier 3 — Raspberry Pi Bridge (`raspberry_code/pi_server.py` & `nano_driver.py`)
+
+**WEB-03 synchronization rule.** Hold a bench-wide lease for the entire campaign, including gaps between trials. Reject edits and manual tests with 409 while held. Stage changes, obtain acknowledgement and verify the committed revision or digest before marking synchronized. Extend FLT_STATE to include that digest. On reset, invalidate synchronization, reapply the approved configuration and verify before reuse. Stop an interrupted run if state continuity is uncertain. Fail closed on unsupported firmware. Restrict profile endpoints to the evaluator in blind mode.
 
 Add a typed `FaultProfile` model and 3 clean endpoints on the Pi Bridge (`:8001`):
 
@@ -153,11 +187,13 @@ Add a typed `FaultProfile` model and 3 clean endpoints on the Pi Bridge (`:8001`
   - Sends `FLT,DEFAULT\n` to Nano and clears `state.fault_profile` back to `"default"`.
 - **Status Sync:** Include compact metadata in `GET /api/results`:
   ```json
-  "fault_status": {
-    "source": "default",
-    "mode": "default",
-    "label": "General Default (Built-in)",
-    "synced_to_nano": true
+  {
+    "fault_status": {
+      "source": "default",
+      "mode": "default",
+      "label": "General Default (Built-in)",
+      "synced_to_nano": true
+    }
   }
   ```
 
@@ -189,6 +225,8 @@ Expose matching endpoints to the Next.js frontend and mirror the exact same beha
   "noise": { "edge_band_v": 0.0, "flip_prob": 0.0, "seed": 42 }
 }
 ```
+Convert requested equivalent voltage bounds to inclusive raw codes using ceil for the lower bound and floor for the upper bound. Reject empty intervals, display effective codes before apply, and store the resulting integers. Use exact code presets for benchmark parity. For linear rules send integer weights and threshold. For intermittent S4 use the S1 box with the specified edge noise and a nonzero seed. The JSON example above is a custom rule, not the canonical S1 fixture.
+
 Supported `mode` values: `"default"`, `"sparse_box"`, `"linear_droop"`, `"disjoint_dual"`, `"intermittent"`, `"no_fault"`.
 
 #### Output-Pin Reassignment Safety Rule
@@ -220,30 +258,23 @@ Add a collapsible panel or drawer (accessible from `Controls` in [`web/component
 3. **Custom Rule Editor (Progressive Disclosure — Collapsed by Default):**
    - Lets the engineer pick specific input pins (automatically excluding the active `outputPin`), set voltage intervals (`0.00–3.30 V`) or linear weights, and adjust edge noise %.
    - **Apply to Bench** button disabled while a campaign is actively running (`active === true`).
-4. **Evaluator Blind Mode ("Hide Ground Truth During Run"):**
-   - A simple switch: **`Hide fault rule during demo`**.
-   - When ON, the fault configuration details collapse behind a masked state (*"DUT fault active — hidden from planner & display"*).
-   - Once the campaign finishes, the presenter clicks **`Reveal Ground Truth`** to overlay the true fault boundary directly onto the 2D Surrogate Shmoo Contour and Pin Attribution chart—letting evaluators visually confirm how closely the ML recovered the hidden hardware fault!
+4. **Blind evaluation (WEB-05).** Separate the evaluator's setup view from the observer view. After arming, clear the observer's local profile state and show only an opaque run revision and sync status. Server-side observer responses must omit the rule, labels, preset names, profile-derived margins and hidden pins, including error messages and exports. An observer cannot call the unrestricted profile endpoint. If separate access is unavailable, label the feature presentation masking only. Allow explicit reveal of the frozen run fixture after completion. Never use the current mutable profile as historical truth.
 
-### 4.2 Feature 2: Surfaces to Showcase Point 1 ML Depth Live
-Once [`docs/ml-active-learning-handoff.md`](./ml-active-learning-handoff.md) is implemented, expose its invisible 17D math cleanly in the dashboard:
+### 4.2 Learning, replay and evidence
 
-1. **Expanded Planner Selector in [`controls.tsx:99-111`](../web/components/dashboard/controls.tsx#L99-L111):**
-   - `GP Active (Straddle)` (recommended default for coupled/noisy/continuous faults)
-   - `RF BALD (Tree)` (recommended default for sparse binary boxes & multi-mode faults)
-   - `Sobol (QMC)` (space-filling baseline)
-   - `TPE (Legacy)` & `Random` (kept side-by-side so evaluators can run live comparisons!)
-2. **Live Causal Pin Attribution Panel (`web/components/dashboard/attribution.tsx`):**
-   - Clean horizontal bar chart of all 17 input pins ranked by causal relevance (`0–100%`, `tabular-nums`), updating every 5 trials.
-   - Once Phase 3 Minimization finishes, highlights the **Hardware-Verified Minimal Reproducer** pins with a concise badge (e.g., *"Verified minimal fault: 3 of 17 pins — D3, D7, A4"*).
-3. **Live 2D Surrogate Shmoo Contour (`web/components/dashboard/shmoo-contour.tsx`):**
-   - Automatically selects the **top-2 highest-attribution pins** (with dropdown override to inspect any pin pair).
-   - Plots the live surrogate failure probability field $\hat{p}(\text{fail} \mid V_x, V_y)$, epistemic uncertainty boundary band, sampled `PASS`/`FAIL` points, and optional **Ground Truth Reveal** overlay.
-4. **Benchmark Comparison View (Extend [`web/app/gallery/page.tsx`](../web/app/gallery/page.tsx)):**
-   - Render the multi-seed convergence curves (`Boundary F1 vs. Trials Used`) and summary metrics table loaded from `output/benchmarks/convergence_curves.json`, directly proving **New ML (`gp_active` / `rf_bald`) vs. Old Process (`tpe` / `random`)** with $p$-values and speedup ratios.
+Use the endpoint shapes in [Sutej’s handoff](./handoff/sutej-ml-implementation.md). Keep the existing console and reuse its controls, trial table, timeline and analytics. Add the following behaviours incrementally.
 
-### 4.3 Simulator Mode Parity (`web/lib/sim.ts`)
-- When the website runs disconnected from the backend (`source.simulated === true`), keep the Fault Profile selector functional against the browser simulator so demos work even without a live backend/Pi—while retaining the existing honest `Simulated data` chip in [`dashboard.tsx:58`](../web/components/dashboard/dashboard.tsx#L58).
+- **WEB-06 · Campaign controls.** Preserve TPE and random defaults. Offer Sobol, local perturbation and Extra Trees only when the API supports them. Gate GP on independent margin telemetry. Show calls used out of total including replays, current phase, valid labels and rejected attempts. Distinguish collecting, one class, ready, stopped, partial and error. For all passes say “No failure observed in this budget.”
+- **WEB-07 · Diagnosis.** Show model ranking with validation count and variation, then a separate list of observed removals, reference, anchor and replay IDs. Inspect raw inputs and outcomes from each row. Use “1-minimal for this reference” only on a completed verification pass. Display intermittent counts, inconclusive attempts and unfinished checks explicitly. Never show a percentage of physical causation.
+- **WEB-08 · Two-pin slice.** Start at the two most informative available inputs and permit manual selection. Show anchor and all fixed codes. Distinguish predictions, disagreement, measured pass and measured failure using labels and shapes. Provide a keyboard-accessible table alternative. Mark projected points separately. Discard late requests when axes, anchor, campaign or model revision change.
+- **WEB-09 · Predict then verify.** Edit permitted channel values, request a score without dispatch, and pin the model revision and inputs. Only an explicit action on an idle, synchronized bench may run a manual test. Display prediction and measured outcome side by side. Block double submission, reconcile unknown completion and clear stale predictions on profile changes. Show probability only for a calibrated model.
+- **WEB-10 · Comparison.** Have the backend serve validated benchmark summaries to the gallery. A browser cannot assume access to repository output files. Show source, family, budget, metric, paired sample count, intervals, misses and method. Keep simulated and measured evidence separate. Only show checkpoints within the selected budget. Empty, unavailable and inconclusive results are legitimate.
+- **WEB-11 · Sequences.** Add order, reset acknowledgement, requested delay, measured target timing, outcomes and a reduced sequence to the existing timeline. Disable timing claims with host-only timestamps. Include a reverse-order control.
+- **WEB-12 · Reports.** Link factual claims to trials, show hypotheses separately, and cite document revision and page for datasheet suggestions. Present a validated draft for review. Do not dispatch generated instructions. Use a deterministic report if generation fails or citations cannot be resolved.
+
+### 4.3 Disconnected mode (WEB-13)
+
+Keep browser-only simulation visibly distinct from backend simulation and hardware. Provide presets only for rules implemented in [sim.ts](../web/lib/sim.ts). Disable learned maps, predictions and physical replay when unsupported. Show connection loss and preserve the last known source. Switching to simulation requires a new, explicitly chosen run.
 
 ---
 
@@ -273,7 +304,7 @@ Once [`docs/ml-active-learning-handoff.md`](./ml-active-learning-handoff.md) is 
    - Add `FaultProfile`, `FaultStatus`, `setFaultProfile(...)`, and `resetFaultProfile()`.
 7. Build `web/components/dashboard/fault-profile-panel.tsx`:
    - Preset switcher, custom pin/range/weight editor, General Default fallback badge, Reset button, Blind-Demo toggle, and Ground Truth reveal control.
-8. Add ML visualization panels (`attribution.tsx`, `shmoo-contour.tsx`, expanded planner controls) once Point 1 backend endpoints land.
+8. Add ML visualization panels (`attribution.tsx`, `shmoo-contour.tsx`, expanded planner controls) as the corresponding ML endpoints land.
 
 ### Verification Checklist
 - [ ] **Boot Default Test:** Power-cycle Nano -> do NOT send any `FLT,...` command -> run a test -> confirm General Default Fault works identically to today.

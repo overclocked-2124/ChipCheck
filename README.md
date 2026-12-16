@@ -1,10 +1,36 @@
-# ChipCheck — Generic Adaptive Experiment Selection and Timing-Test Engine
+# ChipCheck — Adaptive testing for embedded systems
 
-ChipCheck is a research-grade, adaptive experiment-selection engine designed to discover failure-inducing operating conditions and characterize safety boundaries in embedded systems under tight experimental budgets.
+ChipCheck asks how many experiments it takes to find, reproduce and explain a failure. The **18-pin Arduino Nano bench** is the current demo. The **ESP32 timing engine** is a separate experiment domain documented below.
 
-The initial concrete experiment domain focuses on **ESP32 sensor timing tests**, evaluating sampling intervals, sensor-reading execution times, timing jitter, and deadline compliance.
+## What the 18 LEDs show
+
+The default bench uses 17 stimulus channels and one selectable result LED (D10 by default). The laptop proposes a pattern, the Raspberry Pi forwards it over USB, and the Nano drives the LEDs. A stimulus LED visualizes a command. Its brightness does not measure the voltage received by a second board. The 0–255 codes represent requested drive levels. Depending on the board and pin, the sketch can use PWM or a digital threshold.
+
+In the [checked-in sketch](nano_code/Nano18PinFaultController/Nano18PinFaultController.ino), the Nano computes a **seeded fault** from the requested codes. It turns the result LED off and reports failure when every active code falls in the inclusive range 23–232. This demonstrates a programmable fault on physical hardware. For a separate microcontroller under test, capture its actual response independently and compare it with the expected response. Log missing or invalid measurements separately.
+
+Start with the [backend setup](backend/README.md), [Pi bridge](raspberry_code/README.md), [Nano firmware](nano_code/README.md) and [18-pin contract](contracts/nano_18pin.yaml).
+
+The [current search](backend/algorithm.py) uses random sampling or Optuna TPE, stops discovery at the first failure, optionally replays it and probes one channel at a time to estimate a box. Every pass has the same score, so there is no signal about which passing patterns are closer to failure.
+
+## Proposed ML experiment — learn a hidden interaction
+
+See [Sutej’s ML implementation handoff and simulation results](docs/handoff/sutej-ml-implementation.md) and the [living website backlog](docs/website-suggestions.md).
+
+**Research question:** Given the same number of bench calls, can an adaptive tester recover a reproducible interaction involving a few unknown channels more often than random search or the current method?
+
+1. Let an evaluator choose a hidden fault on the target. Keep its rule and relevant pins out of the planner, training features and report generator. Include a healthy control. The existing all-channel rule is a useful baseline, but it cannot demonstrate recovery of a sparse interaction.
+2. Start with varied, valid patterns. Record channel settings, the independently observed response when available, verdict and trial ID. Keep exploring while only passes are available.
+3. Once both outcomes exist, train an Extra Trees classifier on the patterns and observed verdicts. Probe patterns where trees disagree, vary known failures and reserve some trials for wider exploration. Continue after the first failure.
+4. Start from a confirmed failure and restore groups of channels to a known passing reference. Keep a change only if the failure persists. Retest each remaining channel individually and replay the reduced pattern. Report which changes mattered under these conditions, without claiming a unique physical cause.
+5. Show measured passes and failures over a two-channel slice with other settings fixed. Distinguish model predictions from measurements. Let the evaluator replay a failing pattern and a nearby passing one.
+
+Compare random, space-filling, current TPE plus localization, and adaptive search on the same held-out fault profiles and seeds. Count **all** calls, including confirmation and localization. Report discovery rate by budget, trials to first failure including misses, relevant-pin recovery, replay success and false alarms on healthy runs. Separate simulated and physical results. An exploratory simulation improved prediction on two sparse rules. Faster discovery and physical-bench gains remain unverified.
+
+An optional LLM can turn the recorded trials into a diagnostic note with trial IDs and proposed follow-up tests. Keep validation, execution and verdicts deterministic.
 
 ---
+
+## ESP32 timing engine reference
 
 ## Table of Contents
 
