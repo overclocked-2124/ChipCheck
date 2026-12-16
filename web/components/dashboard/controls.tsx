@@ -81,7 +81,7 @@ export function Controls({
         <select
           id="output-pin-select"
           value={outputPin}
-          disabled={active}
+          disabled={active || !ready}
           onChange={(e) => onOutputPinChange(e.target.value as NanoPin)}
           className="h-9 rounded-xl border border-border-button-default bg-background-primary-default px-3 text-body-medium text-text-primary outline-none focus:border-accent-500 disabled:cursor-not-allowed disabled:opacity-50"
         >

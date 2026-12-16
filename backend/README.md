@@ -32,4 +32,14 @@ pip install -r requirements.txt
 - `POST /api/campaigns/{campaign_id}/stop` — Stop a running campaign cleanly.
 - `GET  /api/campaigns/{campaign_id}/results?since_id=0` — Incremental test history + `channels[]` + `live_state` for the UI.
 - `GET  /api/live` — Current Pi bench status, `output_pin`, `input_pins`, and live channel states.
-- `POST /api/manual-test` — Execute one manual 17-pin input vector via the Pi and return the Nano result.
+- `POST /api/manual-test` — Execute one manual 17-pin input vector via the Pi and return the Nano result (`409` while a campaign is running).
+
+### Fault profile (docs/handoff/fault-profile-contract.md section 6)
+
+- `GET /api/bench/fault-profile` — `{source, profile, revision, digest, sync, sync_error, locked, blind}`. `sync` is `acknowledged` (Pi digest verified), `pending` (stored, Pi unreachable or busy), `failed` (Pi rejected it) or `not_applicable` (default profile never changed). `revision` counts accepted changes.
+- `POST /api/bench/fault-profile` `{"profile": {...}, "blind": false}` and `DELETE /api/bench/fault-profile` — store and push to the Pi. `409` `{"detail": {"code": "LOCKED", ..., "locked": true}}` while a campaign runs or stops; `422` `{"detail": {"code", "message", "retryable"}}` on validation (`BAD_FLT`, `BAD_FLT_PIN`, `BAD_FLT_RANGE`).
+- `POST /api/bench/config` accepts `reset_conflicting_fault`. Without it, an output pin used by the profile answers `409`; with it the profile is reset to default and the reply has `fault_reset_to_default: true`.
+- `POST /api/campaigns` snapshots the profile server-side (never returned by campaign, results or live endpoints). In `mode="pi"` the backend takes the Pi lease (`holder = campaign_id`), pushes and verifies the profile digest (`409` on mismatch or an unreachable Pi with a pending profile) and releases the lease when the run ends. In `mode="simulator"` the in-process mock Nano uses the snapshot.
+- `GET /api/campaigns/{id}/fixture` — the frozen start-of-campaign profile; `409` until the campaign is completed, stopped or failed.
+- `GET /api/health` and `GET /api/live` carry `capabilities` (Pi `CAP`, `null` when the Pi is unreachable) and `fault_status` (`source, mode, digest, revision, sync, synced, blind`; no label or rule).
+- **Blind mode:** with `blind: true`, GET returns `source: "hidden"` and no `profile`/`label`, plus `blind_enforcement` (`"enforced"` when `CHIPCHECK_EVALUATOR_TOKEN` is set, else `"presentation_only"`). Send `X-Evaluator-Token: <token>` to see the profile, the fixture and unmasked `fault_status`. Error messages in blind mode never echo pins or ranges.

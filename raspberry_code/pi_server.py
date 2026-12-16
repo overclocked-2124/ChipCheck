@@ -18,9 +18,9 @@ import time
 from contextlib import asynccontextmanager
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any, Optional
+from typing import Any, Callable, Optional
 
-from fastapi import Depends, FastAPI, Header, HTTPException, Query, status
+from fastapi import Body, Depends, FastAPI, Header, HTTPException, Query, status
 from pydantic import BaseModel, Field
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
@@ -33,8 +33,10 @@ from raspberry_code.nano_driver import (
     MockNanoDriver,
     NanoReply,
     NanoSerialDriver,
+    NanoProtocolError,
     load_bench_config,
 )
+from raspberry_code.fault_profile import FaultProfile
 
 logger = logging.getLogger(__name__)
 
@@ -53,6 +55,12 @@ class SubmitTestRequest(BaseModel):
 
 class ConfigureOutputPinRequest(BaseModel):
     output_pin: str = Field(..., min_length=1)
+    campaign_id: Optional[str] = None
+
+
+class LeaseRequest(BaseModel):
+    holder: str = Field(..., min_length=1)
+    ttl_s: float = Field(default=30.0, gt=0, le=3600)
 
 
 class PiBridgeState:
@@ -250,9 +258,60 @@ def create_app(
     config: BenchConfig,
     driver: BaseNanoDriver,
     token: Optional[str] = None,
+    clock: Callable[[], float] = time.monotonic,
 ) -> FastAPI:
-    """Create the Raspberry Pi FastAPI bridge application."""
+    """Create the Raspberry Pi FastAPI bridge application.
+
+    `clock` is a monotonic clock used only for lease expiry (injectable for tests).
+    """
     state = PiBridgeState(config)
+    lease: dict[str, Any] = {"holder": None, "ttl_s": 0.0, "expires_at": 0.0}
+    fault_error: dict[str, Optional[str]] = {"message": None}
+
+    def _lease_holder() -> Optional[str]:
+        """Current lease holder, expiring a stale lease. Caller holds state.lock."""
+        if lease["holder"] is not None and clock() >= lease["expires_at"]:
+            lease["holder"] = None
+        return lease["holder"]
+
+    def _lease_view() -> Optional[dict[str, Any]]:
+        holder = _lease_holder()
+        if holder is None:
+            return None
+        return {"holder": holder, "expires_in_s": round(max(0.0, lease["expires_at"] - clock()), 3)}
+
+    def _check_lease(caller: Optional[str], renew: bool = False) -> None:
+        """409 when a lease is held by someone other than `caller`. Caller holds state.lock."""
+        holder = _lease_holder()
+        if holder is None:
+            return
+        if caller != holder:
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail=f"Bench is leased by campaign '{holder}'",
+            )
+        if renew:
+            lease["expires_at"] = clock() + lease["ttl_s"]
+
+    def _fault_state_view() -> dict[str, Any]:
+        profile = driver.desired_fault_profile
+        return {
+            "source": "default" if profile.mode == "default" else "override",
+            "profile": profile.to_dict(),
+            "digest": profile.digest(),
+            "synced": bool(driver.is_connected() and driver.fault_synced),
+            "error": fault_error["message"],
+        }
+
+    def _fault_status_view() -> dict[str, Any]:
+        view = _fault_state_view()
+        return {
+            "source": view["source"],
+            "mode": view["profile"]["mode"],
+            "label": view["profile"]["label"],
+            "digest": view["digest"],
+            "synced": view["synced"],
+        }
 
     @asynccontextmanager
     async def lifespan(_app: FastAPI):
@@ -344,6 +403,8 @@ def create_app(
     @app.post("/api/config")
     def configure_output_pin(
         req: ConfigureOutputPinRequest,
+        campaign_id: Optional[str] = Query(default=None),
+        x_campaign_id: Optional[str] = Header(default=None),
         _: None = Depends(verify_auth),
     ) -> dict[str, Any]:
         if not driver.is_connected():
@@ -353,6 +414,7 @@ def create_app(
             )
 
         with state.lock:
+            _check_lease(req.campaign_id or campaign_id or x_campaign_id)
             if state.active_experiment_id is not None:
                 raise HTTPException(
                     status_code=status.HTTP_409_CONFLICT,
@@ -362,6 +424,15 @@ def create_app(
                 new_config = state.config.with_output_pin(req.output_pin)
             except ValueError as exc:
                 raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
+
+            if new_config.output_pin in driver.desired_fault_profile.referenced_pins():
+                raise HTTPException(
+                    status_code=status.HTTP_409_CONFLICT,
+                    detail=(
+                        f"Pin {new_config.output_pin} is used by the active fault profile; "
+                        "reset or edit it first"
+                    ),
+                )
 
             try:
                 driver.configure_pins(new_config.input_pin_numbers, new_config.output_pin_number)
@@ -394,10 +465,16 @@ def create_app(
             )
 
         with state.lock:
+            _check_lease(req.campaign_id, renew=True)
             if state.active_experiment_id is not None:
                 raise HTTPException(
                     status_code=status.HTTP_409_CONFLICT,
                     detail=f"Nano is busy running experiment {state.active_experiment_id}",
+                )
+            if not driver.fault_synced:
+                raise HTTPException(
+                    status_code=status.HTTP_409_CONFLICT,
+                    detail="fault profile not synchronized",
                 )
             cfg_snapshot = state.config
             normalized_inputs, raw_values, applied_inputs, running_channels = _quantize_inputs(
@@ -463,6 +540,100 @@ def create_app(
             "error": None,
         }
 
+    # ---- lease ----
+    @app.post("/api/lease")
+    def acquire_lease(req: LeaseRequest, _: None = Depends(verify_auth)) -> dict[str, Any]:
+        with state.lock:
+            holder = _lease_holder()
+            if holder is not None and holder != req.holder:
+                raise HTTPException(
+                    status_code=status.HTTP_409_CONFLICT,
+                    detail=f"Bench is leased by campaign '{holder}'",
+                )
+            lease["holder"] = req.holder
+            lease["ttl_s"] = float(req.ttl_s)
+            lease["expires_at"] = clock() + float(req.ttl_s)
+            return _lease_view()  # type: ignore[return-value]
+
+    @app.delete("/api/lease")
+    def release_lease(
+        holder: str = Query(..., min_length=1),
+        _: None = Depends(verify_auth),
+    ) -> dict[str, Any]:
+        with state.lock:
+            current = _lease_holder()
+            if current is None:
+                return {"released": False, "lease": None}
+            if current != holder:
+                raise HTTPException(
+                    status_code=status.HTTP_409_CONFLICT,
+                    detail=f"Bench is leased by campaign '{current}'",
+                )
+            lease["holder"] = None
+            return {"released": True, "lease": None}
+
+    # ---- fault profile ----
+    @app.get("/api/fault-profile")
+    def get_fault_profile(_: None = Depends(verify_auth)) -> dict[str, Any]:
+        with state.lock:
+            return _fault_state_view()
+
+    def _apply_fault(
+        make_profile: Callable[[], Any],
+        campaign_id: Optional[str],
+        reset: bool,
+    ) -> dict[str, Any]:
+        if not driver.is_connected():
+            raise HTTPException(
+                status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+                detail="Arduino Nano is disconnected",
+            )
+        with state.lock:
+            _check_lease(campaign_id)
+            if state.active_experiment_id is not None:
+                raise HTTPException(
+                    status_code=status.HTTP_409_CONFLICT,
+                    detail=f"Cannot change the fault profile while experiment {state.active_experiment_id} is running",
+                )
+            profile = None
+            if not reset:
+                try:
+                    profile = make_profile().validate(list(state.config.inputs.keys()))
+                except (ValueError, TypeError, KeyError, AttributeError) as exc:  # FaultProfileError is a ValueError
+                    raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
+            try:
+                if reset:
+                    driver.reset_fault_profile()
+                else:
+                    driver.configure_fault_profile(profile)
+            except NanoProtocolError as exc:
+                fault_error["message"] = str(exc)
+                raise HTTPException(status_code=status.HTTP_502_BAD_GATEWAY, detail=str(exc)) from exc
+            except Exception as exc:  # serial I/O failures
+                fault_error["message"] = str(exc)
+                raise HTTPException(status_code=status.HTTP_502_BAD_GATEWAY, detail=str(exc)) from exc
+            fault_error["message"] = None
+            return _fault_state_view()
+
+    @app.post("/api/fault-profile")
+    def set_fault_profile(
+        body: dict[str, Any] = Body(...),
+        campaign_id: Optional[str] = Query(default=None),
+        x_campaign_id: Optional[str] = Header(default=None),
+        _: None = Depends(verify_auth),
+    ) -> dict[str, Any]:
+        return _apply_fault(
+            lambda: FaultProfile.from_dict(body), campaign_id or x_campaign_id, reset=False
+        )
+
+    @app.delete("/api/fault-profile")
+    def reset_fault_profile(
+        campaign_id: Optional[str] = Query(default=None),
+        x_campaign_id: Optional[str] = Header(default=None),
+        _: None = Depends(verify_auth),
+    ) -> dict[str, Any]:
+        return _apply_fault(lambda: None, campaign_id or x_campaign_id, reset=True)
+
     @app.get("/api/results")
     def get_results(
         campaign_id: Optional[str] = Query(default=None),
@@ -493,6 +664,9 @@ def create_app(
                 "active_experiment_id": state.active_experiment_id,
                 "bench_config": state.config.to_public_dict(),
                 "live_state": dict(state.live_state),
+                "fault_status": _fault_status_view(),
+                "lease": _lease_view(),
+                "capabilities": driver.capabilities(),
                 "count": len(items),
                 "items": items,
             }

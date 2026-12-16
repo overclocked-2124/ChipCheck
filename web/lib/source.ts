@@ -1,11 +1,17 @@
 import { REPLAYS, exploreCount } from "./stats.ts";
+import { OUTPUT_PIN_CONFLICT_RE, OutputPinConflict } from "./fault.ts";
 import {
   DEFAULT_OUTPUT_PIN,
   channelsForOutput,
   isNanoPin,
+  type BenchSource,
   type Campaign,
   type CampaignStatus,
+  type Capabilities,
   type Devices,
+  type FaultProfile,
+  type FaultState,
+  type PinDrive,
   type Mode,
   type NanoPin,
   type Outcome,
@@ -25,8 +31,67 @@ export interface Source {
   subscribe(listener: (event: ServerEvent) => void): () => void;
   start(request: StartRequest): Promise<void>;
   command(action: Command): Promise<void>;
-  setOutputPin(pin: NanoPin): Promise<void>;
+  /** Throws OutputPinConflict when the active fault profile uses `pin` and no reset was requested. */
+  setOutputPin(pin: NanoPin, options?: { resetConflictingFault?: boolean }): Promise<{ faultReset: boolean }>;
+  faultProfile(): Promise<FaultState>;
+  setFaultProfile(profile: FaultProfile, blind: boolean): Promise<FaultState>;
+  resetFaultProfile(): Promise<FaultState>;
 }
+
+/** A non-2xx backend reply with a readable message. */
+export class ApiError extends Error {
+  status: number;
+  constructor(status: number, message: string) {
+    super(message);
+    this.name = "ApiError";
+    this.status = status;
+  }
+}
+
+/** Turns a FastAPI `detail` (string, {code,message,retryable} or a validation list) into one sentence. */
+export function readableDetail(detail: unknown, status: number, path = ""): string {
+  if (typeof detail === "string" && detail) return detail;
+  if (Array.isArray(detail) && detail.length) {
+    return detail
+      .map((d) => {
+        const where = Array.isArray(d?.loc) ? d.loc.slice(1).join(".") : "";
+        return `${where ? `${where}: ` : ""}${d?.msg ?? "invalid value"}`;
+      })
+      .join("; ");
+  }
+  if (detail && typeof detail === "object" && typeof (detail as { message?: unknown }).message === "string") {
+    const d = detail as { message: string; retryable?: boolean };
+    return d.retryable ? `${d.message} Trying again may work.` : d.message;
+  }
+  return `Backend answered ${status}${path ? ` for ${path}` : ""}`;
+}
+
+const DRIVES: PinDrive[] = ["P", "D", "X"];
+export function toCapabilities(raw: unknown): Capabilities | null {
+  const c = raw as { board?: unknown; pins?: Record<string, unknown> } | null | undefined;
+  if (!c || typeof c.board !== "string" || !c.pins) return null;
+  return {
+    board: c.board,
+    pins: Object.fromEntries(Object.entries(c.pins).map(([pin, d]) => [pin, DRIVES.includes(d as PinDrive) ? (d as PinDrive) : "X"])),
+  };
+}
+
+export function toFaultState(raw: Partial<FaultState>): FaultState {
+  const hidden = raw.source === "hidden" || raw.blind === true;
+  return {
+    source: raw.source === "override" || raw.source === "hidden" ? raw.source : "default",
+    profile: hidden ? null : (raw.profile ?? null),
+    revision: Number(raw.revision ?? 0),
+    digest: String(raw.digest ?? ""),
+    sync: raw.sync === "acknowledged" || raw.sync === "pending" || raw.sync === "failed" ? raw.sync : "not_applicable",
+    sync_error: raw.sync_error ?? null,
+    locked: Boolean(raw.locked),
+    blind: hidden,
+    ...(raw.blind_enforcement ? { blind_enforcement: raw.blind_enforcement } : {}),
+  };
+}
+
+const clock = () => new Date().toTimeString().slice(0, 8);
 
 // ---- backend reply shapes (backend/campaign_manager.py) ----
 interface ApiCampaign {
@@ -137,7 +202,7 @@ export function createLiveSource(base: string, intervalMs = 700): Source {
     });
     if (!response.ok) {
       const detail = await response.json().then((b) => b?.detail, () => null);
-      throw new Error(typeof detail === "string" ? detail : `Backend answered ${response.status} for ${path}`);
+      throw new ApiError(response.status, readableDetail(detail, response.status, path));
     }
     return response.json() as Promise<T>;
   }
@@ -159,11 +224,20 @@ export function createLiveSource(base: string, intervalMs = 700): Source {
     }
   }
 
-  async function devices(): Promise<{ devices: Devices; pins: Pins; outputPin: NanoPin }> {
+  async function faultCall(path: string, init?: RequestInit): Promise<FaultState> {
+    const fault = toFaultState(await call<Partial<FaultState>>(`/api/bench/fault-profile${path}`, init));
+    emit({ type: "fault", fault });
+    return fault;
+  }
+  // Older backends have no fault endpoint; that must not look like a lost connection.
+  const refreshFault = () => faultCall("").catch(() => undefined);
+
+  async function devices(): Promise<{ devices: Devices; pins: Pins; outputPin: NanoPin; capabilities: Capabilities | null; bench: BenchSource }> {
     const h = await call<{
       pi_reachable: boolean;
       device_connected: boolean;
       output_pin?: string | null;
+      capabilities?: unknown;
       bench_config?: {
         output_pin?: string;
         inputs?: Record<string, { pin: string }>;
@@ -178,7 +252,10 @@ export function createLiveSource(base: string, intervalMs = 700): Source {
     const rawOut = h.bench_config?.output_pin ?? h.output_pin;
     const outputPin = isNanoPin(rawOut) ? rawOut : currentOutputPin;
     currentOutputPin = outputPin;
+    const capabilities = toCapabilities(h.capabilities);
     return {
+      capabilities,
+      bench: h.pi_reachable && h.device_connected && capabilities?.board !== "MOCK" ? "nano" : "backend_simulator",
       devices: {
         backend: "connected",
         pi: h.pi_reachable ? "connected" : "disconnected",
@@ -207,6 +284,7 @@ export function createLiveSource(base: string, intervalMs = 700): Source {
             linked = true;
             emit({ type: "snapshot", campaign, trials, devices: health.devices, outputPin: health.outputPin });
             emit({ type: "devices", ...health });
+            await refreshFault();
           } else {
             if (campaign && !DONE.includes(campaign.status)) {
               const cur = campaign;
@@ -238,11 +316,14 @@ export function createLiveSource(base: string, intervalMs = 700): Source {
                 }
               }
             }
-            if (tick++ % 5 === 0) emit({ type: "devices", ...(await devices()) });
+            if (tick++ % 5 === 0) {
+              emit({ type: "devices", ...(await devices()) });
+              await refreshFault();
+            }
           }
         } catch (error) {
           linked = false;
-          emit({ type: "link", backend: "disconnected" });
+          emit({ type: "link", backend: "disconnected", at: clock() });
           console.warn("ChipCheck backend:", (error as Error).message);
         }
         if (!stopped) timer = setTimeout(loop, linked ? intervalMs : 2000);
@@ -254,15 +335,27 @@ export function createLiveSource(base: string, intervalMs = 700): Source {
         emit = () => {};
       };
     },
-    async setOutputPin(pin) {
-      const res = await call<{ output_pin: string }>("/api/bench/config", {
-        method: "POST",
-        body: JSON.stringify({ output_pin: pin }),
-      });
+    async setOutputPin(pin, options) {
+      let res: { output_pin: string; fault_reset_to_default?: boolean };
+      try {
+        res = await call("/api/bench/config", {
+          method: "POST",
+          body: JSON.stringify({ output_pin: pin, ...(options?.resetConflictingFault ? { reset_conflicting_fault: true } : {}) }),
+        });
+      } catch (error) {
+        if (error instanceof ApiError && error.status === 409 && OUTPUT_PIN_CONFLICT_RE.test(error.message)) throw new OutputPinConflict(pin, error.message);
+        throw error;
+      }
       const confirmed = isNanoPin(res.output_pin) ? res.output_pin : pin;
       currentOutputPin = confirmed;
       emit({ type: "output_pin", outputPin: confirmed });
+      const faultReset = res.fault_reset_to_default === true;
+      if (faultReset) await refreshFault();
+      return { faultReset };
     },
+    faultProfile: () => faultCall(""),
+    setFaultProfile: (profile, blind) => faultCall("", { method: "POST", body: JSON.stringify({ profile, blind }) }),
+    resetFaultProfile: () => faultCall("", { method: "DELETE" }),
     async start(request) {
       const created = toCampaign(
         await call<ApiCampaign>("/api/campaigns", {

@@ -1,0 +1,5 @@
+{"version":"0.0.1","configurations":[
+{"name":"web","runtimeExecutable":"npm","runtimeArgs":["--prefix","/home/snehal-reddy/Coding/Repositories/ChipCheck/web","run","dev"],"port":3000},
+{"name":"pi-mock","runtimeExecutable":"/home/snehal-reddy/Coding/Repositories/ChipCheck/.venv/bin/python","runtimeArgs":["/home/snehal-reddy/Coding/Repositories/ChipCheck/raspberry_code/pi_server.py","--mock","--host","127.0.0.1","--port","8101"],"port":8101},
+{"name":"backend-e2e","runtimeExecutable":"/usr/bin/env","runtimeArgs":["CHIPCHECK_PI_URL=http://127.0.0.1:8101","CHIPCHECK_EVALUATOR_TOKEN=e2e-evaluator","/home/snehal-reddy/Coding/Repositories/ChipCheck/.venv/bin/python","-m","uvicorn","backend.app:app","--app-dir","/home/snehal-reddy/Coding/Repositories/ChipCheck","--host","127.0.0.1","--port","8100"],"port":8100}
+]}

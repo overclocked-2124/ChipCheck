@@ -3,11 +3,14 @@
 // (default D10; D0/D1 and A0/A1 excluded). Search stops at the first failure, replays it, then
 // binary-searches both edges of each of the 17 input pins (34 edges).
 import {
+  ACTIVE,
   DEFAULT_OUTPUT_PIN,
   V_MAX,
   channelsForOutput,
   type Campaign,
   type ChannelDef,
+  type FaultProfile,
+  type FaultState,
   type NanoPin,
   type Phase,
   type Region,
@@ -15,12 +18,25 @@ import {
   type Trial,
   type Voltages,
 } from "./contract.ts";
+import {
+  DEFAULT_HIGH,
+  DEFAULT_LOW,
+  DEFAULT_PROFILE,
+  OutputPinConflict,
+  evaluateFault,
+  faultStateFor,
+  newNoiseState,
+  outputPinConflictMessage,
+  referencedPins,
+  validateProfile,
+  type NoiseState,
+} from "./fault.ts";
 import type { Source } from "./source.ts";
 import { exploreCount } from "./stats.ts";
 
 // Option A fault window matching Nano18PinFaultController.ino & MockNanoDriver (0.30..3.00 V-eq).
-export const SIM_FAIL_LOW = 23;
-export const SIM_FAIL_HIGH = 232;
+export const SIM_FAIL_LOW = DEFAULT_LOW;
+export const SIM_FAIL_HIGH = DEFAULT_HIGH;
 export const SIM_REPLAYS = 3;
 
 interface Step { codes: number[]; phase: Phase }
@@ -38,8 +54,6 @@ function rng(seed: number) {
 const toVolts = (channels: readonly ChannelDef[], codes: number[]) =>
   Object.fromEntries(channels.map((c, i) => [c.key, (codes[i] * V_MAX) / 255])) as Voltages;
 
-const fails = (codes: number[]) => codes.every((v) => v >= SIM_FAIL_LOW && v <= SIM_FAIL_HIGH);
-
 export function createSimSource(stepMs = 400): Source {
   let emit: (e: ServerEvent) => void = () => {};
   let campaign: Campaign | null = null;
@@ -52,6 +66,26 @@ export function createSimSource(stepMs = 400): Source {
   let region: number[][] | null = null;
   let currentOutputPin: NanoPin = DEFAULT_OUTPUT_PIN;
   let activeChannels: ChannelDef[] = channelsForOutput(DEFAULT_OUTPUT_PIN);
+  // The fault rule. A campaign works on a snapshot taken at start, with its own noise state.
+  let profile: FaultProfile = DEFAULT_PROFILE;
+  let blind = false;
+  let revision = 0;
+  let runProfile: FaultProfile = DEFAULT_PROFILE;
+  let noise: NoiseState = newNoiseState(DEFAULT_PROFILE);
+  const running = () => Boolean(campaign && ACTIVE.includes(campaign.status));
+  const faultState = (): FaultState => faultStateFor(profile, revision, running(), blind);
+  const inputPins = (): string[] => channelsForOutput(currentOutputPin).map((c) => c.key);
+  const changeFault = (next: FaultProfile, nextBlind: boolean): FaultState => {
+    if (running()) throw new Error("A campaign is running, so the fault profile cannot change until it finishes.");
+    const problem = validateProfile(next, inputPins());
+    if (problem) throw new Error(problem);
+    profile = next;
+    blind = nextBlind;
+    revision++;
+    const state = faultState();
+    emit({ type: "fault", fault: state });
+    return state;
+  };
 
   const publish = (patch: Partial<Campaign>) => {
     campaign = { ...campaign!, ...patch };
@@ -99,7 +133,7 @@ export function createSimSource(stepMs = 400): Source {
 
   function finish() {
     const { codes, phase } = step!;
-    const fail = fails(codes);
+    const fail = evaluateFault(runProfile, codes, activeChannels.map((c) => c.key), noise);
     emit({
       type: "trial",
       trial: { ...pending!, applied: pending!.requested, output_working: !fail, outcome: fail ? "DUT_FAILURE" : "PASS" },
@@ -138,15 +172,32 @@ export function createSimSource(stepMs = 400): Source {
         devices: { backend: "unknown", pi: "unknown", nano: "unknown" },
         outputPin: currentOutputPin,
       });
+      emit({ type: "fault", fault: faultState() });
       return () => {
         clearTimeout(timer);
         emit = () => {};
       };
     },
-    async setOutputPin(pin) {
+    async setOutputPin(pin, options) {
+      let faultReset = false;
+      if (referencedPins(profile).includes(pin)) {
+        if (!options?.resetConflictingFault) throw new OutputPinConflict(pin, outputPinConflictMessage(pin));
+        changeFault(DEFAULT_PROFILE, blind);
+        faultReset = true;
+      }
       currentOutputPin = pin;
       activeChannels = channelsForOutput(pin);
       emit({ type: "output_pin", outputPin: pin });
+      return { faultReset };
+    },
+    async faultProfile() {
+      return faultState();
+    },
+    async setFaultProfile(next, nextBlind) {
+      return changeFault(next, nextBlind);
+    },
+    async resetFaultProfile() {
+      return changeFault(DEFAULT_PROFILE, blind);
     },
     async start(request) {
       if (request.mode === "pi") {
@@ -156,8 +207,12 @@ export function createSimSource(stepMs = 400): Source {
       pending = null;
       region = null;
       next = 1;
-      currentOutputPin = request.outputPin ?? currentOutputPin;
+      const chosen = request.outputPin ?? currentOutputPin;
+      if (referencedPins(profile).includes(chosen)) throw new OutputPinConflict(chosen, outputPinConflictMessage(chosen));
+      currentOutputPin = chosen;
       activeChannels = channelsForOutput(currentOutputPin);
+      runProfile = profile;
+      noise = newNoiseState(runProfile);
       random = rng(request.seed);
       campaign = {
         ...request,

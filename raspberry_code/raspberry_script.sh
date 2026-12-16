@@ -12,6 +12,8 @@ OUTPUT_PIN=""
 MOCK_MODE=0
 PI_ONLY=0
 REINSTALL=0
+SCREEN=1
+SCREEN_DRIVER=""
 
 usage() {
     cat <<'EOF'
@@ -30,6 +32,8 @@ Options:
   --mock                 Run Pi bridge with --mock (no physical Nano needed)
   --pi-only              Start only pi_server.py (skip FastAPI backend)
   --reinstall            Force pip install -r requirements.txt
+  --no-screen            Do not open the live bench display on the Pi TFT
+  --screen-driver <drv>  SDL driver for the display (x11, wayland, kmsdrm, fbcon; default auto)
   -h, --help             Show this help message
 EOF
 }
@@ -67,6 +71,14 @@ while [[ $# -gt 0 ]]; do
         --reinstall)
             REINSTALL=1
             shift
+            ;;
+        --no-screen)
+            SCREEN=0
+            shift
+            ;;
+        --screen-driver)
+            SCREEN_DRIVER="${2:?Missing value for --screen-driver}"
+            shift 2
             ;;
         -h|--help)
             usage
@@ -134,6 +146,7 @@ echo ""
 
 PI_PID=""
 BACKEND_PID=""
+SCREEN_PID=""
 CLEANED_UP=0
 
 cleanup() {
@@ -145,6 +158,9 @@ cleanup() {
     trap - INT TERM EXIT
     echo ""
     echo "[shutdown] Stopping ChipCheck servers..."
+    if [[ -n "$SCREEN_PID" ]] && kill -0 "$SCREEN_PID" 2>/dev/null; then
+        kill -TERM "$SCREEN_PID" 2>/dev/null || true
+    fi
     if [[ -n "$BACKEND_PID" ]] && kill -0 "$BACKEND_PID" 2>/dev/null; then
         kill -TERM "$BACKEND_PID" 2>/dev/null || true
         wait "$BACKEND_PID" 2>/dev/null || true
@@ -178,6 +194,25 @@ fi
 echo "[start] Launching Raspberry Pi bridge on 0.0.0.0:${PI_PORT}..."
 "$VENV_PY" "${PI_ARGS[@]}" &
 PI_PID=$!
+
+start_screen() {
+    [[ "$SCREEN" -eq 1 ]] || return 0
+    if ! "$VENV_PY" -c "import pygame" >/dev/null 2>&1; then
+        echo "[screen] Installing pygame (one-time)..."
+        "$VENV_PY" -m pip install -q pygame >/dev/null 2>&1 || {
+            echo "[warn] pygame install failed; continuing without the live display." >&2
+            return 0
+        }
+    fi
+    local args=("$REPO_ROOT/raspberry_code/pi_screen.py" --url "http://127.0.0.1:${PI_PORT}/api/results?limit=1000")
+    if [[ -n "$SCREEN_DRIVER" ]]; then
+        args+=(--driver "$SCREEN_DRIVER")
+    fi
+    echo "[start] Opening live bench display on the Pi screen..."
+    "$VENV_PY" "${args[@]}" &
+    SCREEN_PID=$!
+}
+start_screen
 
 if [[ "$PI_ONLY" -eq 1 ]]; then
     echo "[ready] Pi bridge running (PID $PI_PID). Press Ctrl+C to stop."

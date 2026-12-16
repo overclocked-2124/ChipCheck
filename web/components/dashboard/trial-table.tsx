@@ -23,6 +23,7 @@ export function TrialTable({
   return (
     <Panel
       title="Test log"
+      description={`Pin columns show the requested drive level in volts (code x 3.3 / 255), not a measurement. Output ${outputPin} is the testing pin of the analysed campaign.`}
       action={<span className="text-caption-1-medium text-text-secondary">{trials.length > SHOWN ? `Latest ${SHOWN} of ${trials.length}. ` : ""}Select a row to replay it.</span>}
     >
       {rows.length === 0 ? (
@@ -35,7 +36,7 @@ export function TrialTable({
               <TableColumn>Phase</TableColumn>
               <TableColumn>Out ({outputPin})</TableColumn>
               <TableColumn>Outcome</TableColumn>
-              {channels.map((c) => <TableColumn key={c.key}>{c.pin}</TableColumn>)}
+              {channels.map((c) => <TableColumn key={c.key}>{c.pin} (V req.)</TableColumn>)}
             </TableHeader>
             <TableBody>
               {rows.map((t) => (

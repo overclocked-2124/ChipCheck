@@ -86,3 +86,25 @@ Accepts all 17 active input pin voltages (`0.0–3.3 V`):
 
 ### `GET /api/results?campaign_id=camp_01&since_id=0` (`200 OK`)
 Returns `device_connected`, `active_experiment_id`, `bench_config` (including `all_pins`, `output_pin`, `input_pins`), `live_state.channels[]` (all 17 inputs + 1 output), and completed `items[]`.
+
+### Fault profile and lease (contract: [fault-profile-contract.md](../docs/handoff/fault-profile-contract.md), section 5)
+
+The Nano holds one committed fault rule (default Option A box, none, box, dual box, or linear droop, optionally with noise). The bridge sends it with `FLT,...` lines, verifies with `FLT,GET` (digest compare) and re-applies it after every `connect()`/reconnect. Firmware that does not answer `READY,NANO_18PIN_V2` still runs plain tests, but every fault-profile call fails closed (`502`, `firmware does not support fault profiles`).
+
+All three fault-profile routes answer the same shape: `{"source": "default|override", "profile": {...}, "digest": "8 hex", "synced": bool, "error": str|null}`.
+
+| Route | Behaviour |
+|---|---|
+| `GET /api/fault-profile` | Desired profile and whether it is verified on the Nano. Never blocked by a lease. |
+| `POST /api/fault-profile` | Body is the profile object. Validated against the current input pins. `400` invalid, `409` lease held by another campaign or a test is running, `502` Nano rejected, timed out or lacks V2 firmware, `503` disconnected. |
+| `DELETE /api/fault-profile` | Sends `FLT,DEFAULT`. Same errors as POST except `400`. |
+| `POST /api/lease` | `{"holder": "<campaign_id>", "ttl_s": 30}` acquires or renews (`409` if someone else holds it). Returns `{"holder", "expires_in_s"}`. |
+| `DELETE /api/lease?holder=<id>` | Releases (`409` if another holder; no lease is a no-op `{"released": false}`). |
+
+Identifying the caller: `POST /api/tests` uses the body `campaign_id`. `POST /api/config` takes an optional body field `campaign_id`. `POST`/`DELETE /api/fault-profile` take `?campaign_id=<id>` (or an `X-Campaign-Id` header). While a lease is held, any other caller (or one that sends no id) gets `409` on `/api/config`, `/api/fault-profile` and `/api/tests`. Every `POST /api/tests` from the holder renews the lease; an un-renewed lease expires after `ttl_s` (monotonic clock). With no lease held, behaviour is unchanged.
+
+Other behaviour:
+- `POST /api/tests` answers `409 fault profile not synchronized` while the desired profile is not verified on the Nano, until a successful re-apply or `DELETE /api/fault-profile`.
+- `POST /api/config` answers `409 Pin <X> is used by the active fault profile; reset or edit it first` when the new output pin is referenced by the active profile (nothing is sent to the Nano).
+- `GET /api/results` additionally returns `fault_status` (`source`, `mode`, `label`, `digest`, `synced`), `lease` (`{"holder", "expires_in_s"}` or `null`) and `capabilities` (`{"board", "pins": {"D2": "P|D|X", ...}}` from `CAP` at connect, or `null` on V1 firmware).
+- The mock (`--mock`) is backed by the same firmware model and speaks the same wire lines, so every profile behaves as on the Nano.

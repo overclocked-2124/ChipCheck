@@ -81,3 +81,19 @@
 @media (prefers-reduced-motion: reduce) { .bench .jumper-flow, .bench .alarm, .bench .eth-flow, .bench .usb-flow { animation:none !important } }
 .bench { background:#111215; }
 .bench[data-only="board"] [data-layer="away"] { display:none }
+
+/* Highlight a pin's route while its card is hovered or focused. */
+.bench[data-inspecting] .jumper[data-wire]:not([data-inspected]),
+.bench[data-inspecting] .jumper-flow[data-flow]:not([data-inspected]) { opacity:.14 }
+.bench[data-inspecting] .jumper[data-inspected] { opacity:1; stroke-width:5px }
+.bench[data-inspecting] .jumper-case { opacity:.12 }
+.bench[data-inspecting] .pin-led:not([data-inspected]) { opacity:0 !important }
+.bench[data-inspecting] .pin-led[data-inspected] { stroke:#fff; stroke-width:1px }
+.bench[data-inspecting] [data-core][data-inspected] {
+  opacity:1 !important;
+  filter:drop-shadow(0 0 3px #fff);
+}
+.bench[data-inspecting] [data-glow][data-inspected] { opacity:1 !important }
+.bench .w-brown { stroke:#80523b }
+.bench .w-white { stroke:#f4f1e6 }
+.bench .w-red { stroke:#c9273b }

@@ -11,6 +11,13 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Optional, Sequence
 
+from raspberry_code.fault_profile import (
+    DEFAULT_PROFILE,
+    FIRMWARE_ID,
+    FaultProfile,
+    FirmwareModel,
+)
+
 logger = logging.getLogger(__name__)
 
 # Canonical 18-pin Arduino Nano pool: D2..D13 and A2..A7.
@@ -395,8 +402,48 @@ def _parse_nano_reply_line(line: str, expected_id: int, expected_inputs: int) ->
     )
 
 
+def _expected_flt_ok(cmd: str) -> str:
+    """Exact FLT_OK reply the Nano must give for a FLT command we built."""
+    f = cmd.split(",")
+    sub = f[1]
+    if sub in ("DEFAULT", "NONE"):
+        return f"FLT_OK,{sub}"
+    if sub == "BOX":
+        return f"FLT_OK,BOX,{f[2]}"
+    if sub == "LIN":
+        return f"FLT_OK,LIN,{f[3]}"
+    if sub == "MBOX":
+        return f"FLT_OK,MBOX,{f[2]},{f[3]}"
+    if sub == "MCOMMIT":
+        return "FLT_OK,MCOMMIT,2"
+    if sub == "NOISE":
+        return f"FLT_OK,NOISE,{f[2]},{f[3]}"
+    raise NanoProtocolError(f"Cannot derive expected reply for {cmd!r}")
+
+
+def parse_cap_line(line: str) -> Optional[dict[str, Any]]:
+    """Parse `CAP,<board>,<pin>:<P|D|X>,...`; None when it is not a CAP reply."""
+    fields = line.split(",")
+    if len(fields) < 3 or fields[0] != "CAP":
+        return None
+    pins: dict[str, str] = {}
+    for tok in fields[2:]:
+        name, sep, kind = tok.partition(":")
+        if not sep or kind not in ("P", "D", "X"):
+            return None
+        pins[name] = kind
+    return {"board": fields[1], "pins": pins}
+
+
 class BaseNanoDriver(abc.ABC):
-    """Abstract interface for controlling the Arduino Nano pin fixture."""
+    """Abstract interface for controlling the Arduino Nano pin fixture.
+
+    Fault-profile logic is shared: subclasses provide `_lock`, `_flt_exchange`
+    and `_require_fault_ready`; the protocol sequence itself lives here.
+    """
+
+    _desired_profile: FaultProfile = DEFAULT_PROFILE
+    _fault_synced: bool = True
 
     @abc.abstractmethod
     def connect(self) -> None:
@@ -426,6 +473,57 @@ class BaseNanoDriver(abc.ABC):
     @abc.abstractmethod
     def close(self) -> None:
         ...
+
+    # ---- fault profile (shared protocol sequence) ----
+    @property
+    def desired_fault_profile(self) -> FaultProfile:
+        return self._desired_profile
+
+    @property
+    def fault_synced(self) -> bool:
+        """True when the desired profile is verified on the Nano (or is the default on V1)."""
+        return self._fault_synced
+
+    def capabilities(self) -> Optional[dict[str, Any]]:
+        return None
+
+    def _flt_exchange(self, line: str) -> str:  # pragma: no cover - overridden
+        raise NotImplementedError
+
+    def _require_fault_ready(self) -> None:  # pragma: no cover - overridden
+        raise NotImplementedError
+
+    def _apply_profile(self, profile: FaultProfile) -> str:
+        """Send the profile, verify with FLT,GET. Caller holds self._lock."""
+        self._desired_profile = profile
+        self._fault_synced = False
+        for cmd in profile.wire_commands():
+            reply = self._flt_exchange(cmd)
+            if reply.startswith("ERR,"):
+                raise NanoProtocolError(f"Nano rejected {cmd[:48]!r}: {reply}")
+            expected = _expected_flt_ok(cmd)
+            if reply != expected:
+                raise NanoProtocolError(f"Unexpected reply to {cmd[:48]!r}: {reply!r} (expected {expected!r})")
+        state = self._flt_exchange("FLT,GET")
+        want = profile.expected_state_line()
+        if state != want:
+            raise NanoProtocolError(f"Fault state mismatch: expected {want!r}, Nano reported {state!r}")
+        self._fault_synced = True
+        return profile.digest()
+
+    def configure_fault_profile(self, profile: FaultProfile) -> str:
+        """Apply and verify a profile on the Nano; returns the verified digest."""
+        with self._lock:  # type: ignore[attr-defined]
+            self._require_fault_ready()
+            return self._apply_profile(profile)
+
+    def reset_fault_profile(self) -> str:
+        return self.configure_fault_profile(DEFAULT_PROFILE)
+
+    def get_fault_state(self) -> str:
+        with self._lock:  # type: ignore[attr-defined]
+            self._require_fault_ready()
+            return self._flt_exchange("FLT,GET")
 
 
 class NanoSerialDriver(BaseNanoDriver):
@@ -458,6 +556,53 @@ class NanoSerialDriver(BaseNanoDriver):
         self._serial = serial_device
         self._connected = False
         self._lock = threading.Lock()
+        self._firmware_id = ""
+        self._capabilities: Optional[dict[str, Any]] = None
+
+    @property
+    def firmware_id(self) -> str:
+        return self._firmware_id
+
+    def capabilities(self) -> Optional[dict[str, Any]]:
+        return self._capabilities
+
+    def _require_fault_ready(self) -> None:
+        if not self.is_connected():
+            raise NanoProtocolError("Nano is not connected")
+        if self._firmware_id != FIRMWARE_ID:
+            raise NanoProtocolError("firmware does not support fault profiles")
+
+    def _flt_exchange(self, line: str) -> str:
+        self._write_line(line)
+        deadline = time.monotonic() + max(self.serial_timeout_s * 2.0, 2.0)
+        while time.monotonic() < deadline:
+            reply = self._read_line()
+            if reply:
+                return reply
+        raise NanoProtocolError(f"Timed out waiting for Nano reply to {line[:48]!r}")
+
+    def _read_capabilities(self) -> None:
+        """Send CAP once; any non-CAP answer (e.g. ERR on V1) means no capabilities."""
+        with self._lock:
+            self._capabilities = None
+            try:
+                self._write_line("CAP")
+                self._capabilities = parse_cap_line(self._read_line())
+            except Exception as exc:
+                logger.warning("CAP query failed: %s", exc)
+
+    def _reapply_fault_profile(self) -> None:
+        """After H and CFG: re-send the desired profile and verify (or fail closed)."""
+        profile = self._desired_profile
+        if self._firmware_id != FIRMWARE_ID:
+            # V1 firmware cannot hold a profile; only the default behaviour is guaranteed.
+            self._fault_synced = profile.mode == "default"
+            return
+        with self._lock:
+            try:
+                self._apply_profile(profile)
+            except NanoProtocolError as exc:
+                logger.warning("Could not re-apply fault profile after connect: %s", exc)
 
     def is_connected(self) -> bool:
         return self._connected and self._serial is not None and getattr(self._serial, "is_open", True)
@@ -501,6 +646,7 @@ class NanoSerialDriver(BaseNanoDriver):
                 reply = self._read_line()
                 if reply == "READY" or reply.startswith("READY,"):
                     ready = True
+                    self._firmware_id = reply.partition(",")[2].strip()
                     break
 
             if not ready:
@@ -512,6 +658,8 @@ class NanoSerialDriver(BaseNanoDriver):
             self._connected = True
 
         self.configure_pins(self._input_pins, self._output_pin)
+        self._read_capabilities()
+        self._reapply_fault_profile()
 
     def configure_pins(self, input_pins: Sequence[int], output_pin: int) -> None:
         if not (MIN_INPUT_PINS <= len(input_pins) <= MAX_INPUT_PINS):
@@ -601,7 +749,13 @@ class NanoSerialDriver(BaseNanoDriver):
 
 
 class MockNanoDriver(BaseNanoDriver):
-    """In-process Option A Nano mock for testing without physical hardware."""
+    """In-process Nano mock backed by FirmwareModel.
+
+    Every operation (CFG, T, FLT, CAP) goes through the same wire lines the
+    serial driver sends, so the mock exercises the real protocol. When
+    `fault_boxes` is given and no fault profile has been configured, the old
+    explicit-box evaluation is kept for the legacy 4-pin path.
+    """
 
     def __init__(
         self,
@@ -610,6 +764,7 @@ class MockNanoDriver(BaseNanoDriver):
         connected: bool = True,
         input_pins: Optional[Sequence[int]] = None,
         output_pin: int = 10,
+        fault_profile: Optional[FaultProfile] = None,
     ):
         self._explicit_fault_boxes = fault_boxes
         self.step_delay_s = step_delay_s
@@ -624,6 +779,34 @@ class MockNanoDriver(BaseNanoDriver):
         self.last_output_active: bool = False
         self.history: list[tuple[int, list[int], int]] = []
         self._lock = threading.Lock()
+        self.model = FirmwareModel()
+        cfg_reply = self.model.handle_line(self._cfg_line(self._input_pins, self._output_pin))
+        if not cfg_reply.startswith("CFG_OK,"):
+            # Legacy callers may build mocks outside the 4..17 pin range; keep them working.
+            self.model.inputs = list(self._input_pins)
+            self.model.output = self._output_pin
+        self._capabilities = parse_cap_line(self.model.handle_line("CAP"))
+        if fault_profile is not None:
+            with self._lock:
+                self._apply_profile(fault_profile)
+
+    @staticmethod
+    def _cfg_line(pins: Sequence[int], out_pin: int) -> str:
+        return f"CFG,{len(pins)},{','.join(str(p) for p in pins)},{out_pin}"
+
+    @property
+    def firmware_id(self) -> str:
+        return FIRMWARE_ID
+
+    def capabilities(self) -> Optional[dict[str, Any]]:
+        return self._capabilities
+
+    def _require_fault_ready(self) -> None:
+        if not self._connected:
+            raise NanoProtocolError("Mock Nano is disconnected")
+
+    def _flt_exchange(self, line: str) -> str:
+        return self.model.handle_line(line)
 
     def connect(self) -> None:
         self._connected = True
@@ -646,6 +829,10 @@ class MockNanoDriver(BaseNanoDriver):
         with self._lock:
             if not self._connected:
                 raise NanoProtocolError("Mock Nano is disconnected")
+            cmd = self._cfg_line(pins, out_pin)
+            reply = self.model.handle_line(cmd)
+            if reply != f"CFG_OK,{cmd[4:]}":
+                raise NanoProtocolError(f"Nano pin configuration failed: {reply}")
             self._input_pins = pins
             self._output_pin = out_pin
             self.last_pwm = [0] * len(pins)
@@ -668,31 +855,36 @@ class MockNanoDriver(BaseNanoDriver):
         with self._lock:
             if not self._connected:
                 raise NanoProtocolError("Mock Nano is disconnected")
-            if self._explicit_fault_boxes is not None:
+            legacy = self._explicit_fault_boxes is not None and self._desired_profile.mode == "default"
+            if legacy:
                 failed = any(
                     all(lo <= val <= hi for val, (lo, hi) in zip(values, box))
                     for box in self._explicit_fault_boxes
                 )
+                out_active = not failed
+                out_working = not failed
+                raw_line = (
+                    f"R,{experiment_id},{'F' if failed else 'P'},"
+                    f"{','.join('1' for _ in values)},{1 if out_active else 0},{1 if out_working else 0}"
+                )
+                reply = NanoReply(
+                    experiment_id=experiment_id,
+                    passed=not failed,
+                    input_working=[True for _ in values],
+                    output_active=out_active,
+                    output_working=out_working,
+                    raw_line=raw_line,
+                )
             else:
-                failed = all(DEFAULT_OPTION_A_LOW <= val <= DEFAULT_OPTION_A_HIGH for val in values)
-
-            out_active = not failed
-            out_working = not failed
+                line = f"T,{experiment_id},{len(values)},{','.join(str(v) for v in values)},{int(settle_ms)}"
+                raw_line = self.model.handle_line(line)
+                if raw_line.startswith("ERR,"):
+                    raise NanoProtocolError(f"Nano rejected test {experiment_id}: {raw_line}")
+                reply = _parse_nano_reply_line(raw_line, experiment_id, len(values))
             self.last_pwm = list(values)
-            self.last_output_active = out_active
+            self.last_output_active = reply.output_active
             self.history.append((experiment_id, list(values), int(settle_ms)))
-            raw_line = (
-                f"R,{experiment_id},{'F' if failed else 'P'},"
-                f"{','.join('1' for _ in values)},{1 if out_active else 0},{1 if out_working else 0}"
-            )
-            return NanoReply(
-                experiment_id=experiment_id,
-                passed=not failed,
-                input_working=[True for _ in values],
-                output_active=out_active,
-                output_working=out_working,
-                raw_line=raw_line,
-            )
+            return reply
 
     def safe(self) -> None:
         with self._lock:

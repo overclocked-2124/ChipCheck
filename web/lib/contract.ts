@@ -28,7 +28,12 @@ export interface ChannelDef {
 const CHART_COUNT = 9;
 
 export function channelsForOutput(outputPin: NanoPin = DEFAULT_OUTPUT_PIN): ChannelDef[] {
-  return ALL_PINS.filter((pin) => pin !== outputPin).map((pin, idx) => {
+  return channelsForPins(ALL_PINS.filter((pin) => pin !== outputPin));
+}
+
+/** Channels for an explicit input map, so a finished campaign keeps the pins it actually ran with. */
+export function channelsForPins(pins: readonly NanoPin[]): ChannelDef[] {
+  return pins.map((pin, idx) => {
     const slot = (idx % CHART_COUNT) + 1;
     return {
       key: pin,
@@ -94,13 +99,44 @@ export interface Campaign extends StartRequest {
 export interface Devices { backend: Link; pi: Link; nano: Link }
 export type Pins = Record<string, string>;
 
+// ---- fault profile (docs/handoff/fault-profile-contract.md sections 1 and 6) ----
+export type FaultMode = "default" | "sparse_box" | "linear_droop" | "disjoint_dual" | "intermittent" | "no_fault";
+export interface FaultBoxTerm { pin: string; lo: number; hi: number } // integer drive codes 0..255
+export interface FaultLinearTerm { pin: string; weight: number }
+export interface FaultProfile {
+  mode: FaultMode;
+  label: string;
+  boxes: FaultBoxTerm[][];
+  linear: { threshold: number; terms: FaultLinearTerm[] } | null;
+  noise: { edge_band: number; flip_pct: number; seed: number } | null;
+}
+export type FaultSync = "acknowledged" | "pending" | "failed" | "not_applicable";
+export interface FaultState {
+  source: "default" | "override" | "hidden";
+  profile: FaultProfile | null; // null when blind
+  revision: number;
+  digest: string;
+  sync: FaultSync;
+  sync_error: string | null;
+  locked: boolean;
+  blind: boolean;
+  blind_enforcement?: string; // "presentation_only" when the backend has no evaluator token
+}
+
+/** P = PWM, D = digital only (code >= 128 drives HIGH), X = cannot drive. */
+export type PinDrive = "P" | "D" | "X";
+export interface Capabilities { board: string; pins: Record<string, PinDrive> }
+/** Where results come from. The browser simulation never talks to a backend. */
+export type BenchSource = "browser" | "backend_simulator" | "nano";
+
 export type ServerEvent =
   | { type: "snapshot"; campaign: Campaign | null; trials: Trial[]; devices: Devices; outputPin?: NanoPin }
   | { type: "campaign"; campaign: Campaign }
   | { type: "trial"; trial: Trial } // sent when a test starts (Pi only), then again with the result
-  | { type: "devices"; devices: Devices; pins?: Pins; outputPin?: NanoPin }
+  | { type: "devices"; devices: Devices; pins?: Pins; outputPin?: NanoPin; capabilities?: Capabilities | null; bench?: BenchSource }
   | { type: "output_pin"; outputPin: NanoPin }
-  | { type: "link"; backend: Link }; // raised by the website itself
+  | { type: "fault"; fault: FaultState | null }
+  | { type: "link"; backend: Link; at?: string }; // raised by the website itself; `at` is HH:MM:SS
 
 export interface State {
   loaded: boolean;
@@ -109,6 +145,10 @@ export interface State {
   devices: Devices;
   pins: Pins;
   outputPin: NanoPin;
+  fault: FaultState | null;
+  capabilities: Capabilities | null;
+  bench: BenchSource | null; // last known source; kept when the backend is lost
+  lostAt: string | null; // HH:MM:SS of the first failed poll since the last good one
 }
 
 export const initialState: State = {
@@ -118,6 +158,10 @@ export const initialState: State = {
   devices: { backend: "unknown", pi: "unknown", nano: "unknown" },
   pins: {},
   outputPin: DEFAULT_OUTPUT_PIN,
+  fault: null,
+  capabilities: null,
+  bench: null,
+  lostAt: null,
 };
 
 export const ACTIVE: CampaignStatus[] = ["running", "stopping"];
@@ -156,6 +200,9 @@ export function reduce(state: State, event: ServerEvent): State {
         ...state,
         loaded: true,
         devices: { ...event.devices, backend: "connected" },
+        lostAt: null,
+        capabilities: event.capabilities === undefined ? state.capabilities : event.capabilities,
+        bench: event.bench ?? state.bench,
         pins: event.pins ?? state.pins,
         outputPin:
           state.campaign && ACTIVE.includes(state.campaign.status)
@@ -164,9 +211,12 @@ export function reduce(state: State, event: ServerEvent): State {
       };
     case "output_pin":
       return { ...state, outputPin: event.outputPin };
+    case "fault":
+      return { ...state, fault: event.fault ?? state.fault };
     case "link":
       return {
         ...state,
+        lostAt: event.backend === "connected" ? null : (state.lostAt ?? event.at ?? null),
         devices: event.backend === "connected"
           ? { ...state.devices, backend: "connected" }
           : { backend: event.backend, pi: "unknown", nano: "unknown" },

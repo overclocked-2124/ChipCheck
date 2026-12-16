@@ -67,13 +67,63 @@ class RaspiHttpExecutor(ExperimentExecutor):
         self.last_live_state = data.get("live_state")
         return data
 
-    def configure_output_pin(self, output_pin: str) -> dict[str, Any]:
-        """Reconfigure which Nano pin is the testing/output pin via POST /api/config."""
+    def configure_output_pin(self, output_pin: str, campaign_id: Optional[str] = None) -> dict[str, Any]:
+        """Reconfigure which Nano pin is the testing/output pin via POST /api/config.
+
+        `campaign_id` identifies the lease holder; the Pi answers 409 to other callers while a lease is held.
+        """
+        body: dict[str, Any] = {"output_pin": output_pin}
+        if campaign_id is not None:
+            body["campaign_id"] = campaign_id
+        resp = self._client.post("/api/config", json=body, headers=self._headers())
+        resp.raise_for_status()
+        return resp.json()
+
+    # ---- fault profile and lease (Pi bridge, contract section 5) ----
+    @staticmethod
+    def _campaign_params(campaign_id: Optional[str]) -> Optional[dict[str, str]]:
+        return {"campaign_id": campaign_id} if campaign_id is not None else None
+
+    def get_fault_profile(self) -> dict[str, Any]:
+        """GET /api/fault-profile (never blocked by a lease)."""
+        resp = self._client.get("/api/fault-profile", headers=self._headers())
+        resp.raise_for_status()
+        return resp.json()
+
+    def configure_fault_profile(
+        self, profile: dict[str, Any], campaign_id: Optional[str] = None
+    ) -> dict[str, Any]:
+        """POST /api/fault-profile; raises httpx.HTTPStatusError on 4xx/5xx."""
         resp = self._client.post(
-            "/api/config",
-            json={"output_pin": output_pin},
+            "/api/fault-profile",
+            json=profile,
+            params=self._campaign_params(campaign_id),
             headers=self._headers(),
         )
+        resp.raise_for_status()
+        return resp.json()
+
+    def reset_fault_profile(self, campaign_id: Optional[str] = None) -> dict[str, Any]:
+        """DELETE /api/fault-profile (back to the Nano default rule)."""
+        resp = self._client.delete(
+            "/api/fault-profile",
+            params=self._campaign_params(campaign_id),
+            headers=self._headers(),
+        )
+        resp.raise_for_status()
+        return resp.json()
+
+    def acquire_lease(self, holder: str, ttl_s: float = 30.0) -> dict[str, Any]:
+        """POST /api/lease: acquire or renew the bench lease for `holder`."""
+        resp = self._client.post(
+            "/api/lease", json={"holder": holder, "ttl_s": ttl_s}, headers=self._headers()
+        )
+        resp.raise_for_status()
+        return resp.json()
+
+    def release_lease(self, holder: str) -> dict[str, Any]:
+        """DELETE /api/lease?holder=...; `{"released": false}` when nothing was held."""
+        resp = self._client.delete("/api/lease", params={"holder": holder}, headers=self._headers())
         resp.raise_for_status()
         return resp.json()
 

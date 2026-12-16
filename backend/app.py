@@ -13,17 +13,23 @@ from pathlib import Path
 from typing import Any, Callable, Optional
 
 import httpx
-from fastapi import FastAPI, HTTPException, Query, status
+from fastapi import Body, FastAPI, Header, HTTPException, Query, status
 from fastapi.middleware.cors import CORSMiddleware
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 if str(REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(REPO_ROOT))
 
-from backend.campaign_manager import ALL_NANO_PINS, CampaignManager, _fallback_bench_config
+from backend.campaign_manager import (
+    ALL_NANO_PINS,
+    CampaignManager,
+    FaultLockedError,
+    _fallback_bench_config,
+)
 from backend.config import BackendSettings
 from backend.schemas import BenchPinConfigRequest, ManualTestRequest, StartCampaignRequest
 from chipcheck.contract import load_contract, validate_contract
+from raspberry_code.fault_profile import FaultProfileError
 
 logger = logging.getLogger(__name__)
 
@@ -50,8 +56,15 @@ def create_app(
     app.state.settings = cfg
     app.state.manager = manager
 
+    def fault_error(status_code: int, code: str, message: str, retryable: bool, **extra: Any) -> HTTPException:
+        detail = {"code": code, "message": message, "retryable": retryable, **extra}
+        return HTTPException(status_code=status_code, detail=detail)
+
     @app.get("/api/health")
-    def health(pi_url: Optional[str] = Query(default=None)) -> dict[str, Any]:
+    def health(
+        pi_url: Optional[str] = Query(default=None),
+        x_evaluator_token: Optional[str] = Header(default=None),
+    ) -> dict[str, Any]:
         pi_status = manager.query_pi_status(pi_url)
         selected_out = manager.get_selected_output_pin()
         bench_cfg = pi_status.get("bench_config") or _fallback_bench_config(selected_out)
@@ -64,17 +77,92 @@ def create_app(
             "output_pin": bench_cfg.get("output_pin", selected_out),
             "input_pins": bench_cfg.get("input_pins", [p for p in ALL_NANO_PINS if p != selected_out]),
             "bench_config": bench_cfg,
+            # Pi `CAP` answer; null when the Pi is unreachable (the backend simulator reports no capabilities).
+            "capabilities": pi_status.get("capabilities"),
+            "fault_status": manager.fault_status(manager.is_evaluator(x_evaluator_token)),
             "pi_error": pi_status.get("error"),
         }
 
+    def require_evaluator_when_enforced(token: Optional[str]) -> None:
+        """With an evaluator token configured, a blind profile can only be changed by the evaluator."""
+        if manager.fault_is_blind() and cfg.evaluator_token and not manager.is_evaluator(token):
+            raise fault_error(
+                403, "EVALUATOR_REQUIRED", "The blind fault profile can only be changed by the evaluator", False
+            )
+
     @app.post("/api/bench/config")
-    def configure_bench(req: BenchPinConfigRequest) -> dict[str, Any]:
+    def configure_bench(
+        req: BenchPinConfigRequest,
+        x_evaluator_token: Optional[str] = Header(default=None),
+    ) -> dict[str, Any]:
+        if req.reset_conflicting_fault:
+            require_evaluator_when_enforced(x_evaluator_token)
         try:
-            return manager.configure_bench_output_pin(req.output_pin, pi_url=req.pi_url)
+            return manager.configure_bench_output_pin(
+                req.output_pin,
+                pi_url=req.pi_url,
+                reset_conflicting_fault=req.reset_conflicting_fault,
+            )
         except ValueError as exc:
             raise HTTPException(status_code=400, detail=str(exc)) from exc
         except RuntimeError as exc:
             raise HTTPException(status_code=409, detail=str(exc)) from exc
+
+    # ---- fault profile (docs/handoff/fault-profile-contract.md section 6) ----
+    @app.get("/api/bench/fault-profile")
+    def get_fault_profile(x_evaluator_token: Optional[str] = Header(default=None)) -> dict[str, Any]:
+        return manager.get_fault_view(manager.is_evaluator(x_evaluator_token))
+
+    @app.post("/api/bench/fault-profile")
+    def set_fault_profile(
+        body: dict[str, Any] = Body(...),
+        pi_url: Optional[str] = Query(default=None),
+        x_evaluator_token: Optional[str] = Header(default=None),
+    ) -> dict[str, Any]:
+        blind = body.get("blind", False)
+        profile = body.get("profile")
+        if not isinstance(blind, bool) or not isinstance(profile, dict):
+            raise fault_error(
+                422, "BAD_FLT", 'Body must be {"profile": <object>, "blind": <bool>}', False
+            )
+        require_evaluator_when_enforced(x_evaluator_token)
+        try:
+            manager.set_fault_profile(profile, blind=blind, pi_url=pi_url)
+        except FaultLockedError as exc:
+            raise fault_error(409, "LOCKED", str(exc), True, locked=True) from exc
+        except FaultProfileError as exc:
+            # Blind requests never echo pins or ranges back.
+            if blind or manager.fault_is_blind():
+                message = f"The fault profile was rejected ({exc.code}); details are hidden in blind mode"
+            else:
+                message = str(exc)
+            raise fault_error(422, exc.code, message, False) from exc
+        return manager.get_fault_view(manager.is_evaluator(x_evaluator_token))
+
+    @app.delete("/api/bench/fault-profile")
+    def reset_fault_profile(
+        pi_url: Optional[str] = Query(default=None),
+        x_evaluator_token: Optional[str] = Header(default=None),
+    ) -> dict[str, Any]:
+        require_evaluator_when_enforced(x_evaluator_token)
+        try:
+            manager.reset_fault_profile(pi_url=pi_url)
+        except FaultLockedError as exc:
+            raise fault_error(409, "LOCKED", str(exc), True, locked=True) from exc
+        return manager.get_fault_view(manager.is_evaluator(x_evaluator_token))
+
+    @app.get("/api/campaigns/{campaign_id}/fixture")
+    def get_campaign_fixture(
+        campaign_id: str,
+        x_evaluator_token: Optional[str] = Header(default=None),
+    ) -> dict[str, Any]:
+        try:
+            data = manager.get_campaign_fixture(campaign_id, manager.is_evaluator(x_evaluator_token))
+        except RuntimeError as exc:
+            raise HTTPException(status_code=409, detail=str(exc)) from exc
+        if data is None:
+            raise HTTPException(status_code=404, detail=f"Campaign '{campaign_id}' not found")
+        return data
 
     @app.get("/api/contracts")
     def list_contracts() -> dict[str, Any]:
@@ -159,8 +247,11 @@ def create_app(
         return data
 
     @app.get("/api/live")
-    def get_live(pi_url: Optional[str] = Query(default=None)) -> dict[str, Any]:
-        return manager.get_live_snapshot(pi_url=pi_url)
+    def get_live(
+        pi_url: Optional[str] = Query(default=None),
+        x_evaluator_token: Optional[str] = Header(default=None),
+    ) -> dict[str, Any]:
+        return manager.get_live_snapshot(pi_url=pi_url, reveal=manager.is_evaluator(x_evaluator_token))
 
     @app.post("/api/manual-test")
     def run_manual_test(req: ManualTestRequest) -> dict[str, Any]:
@@ -170,6 +261,8 @@ def create_app(
             raise HTTPException(status_code=404, detail=str(exc)) from exc
         except ValueError as exc:
             raise HTTPException(status_code=400, detail=str(exc)) from exc
+        except RuntimeError as exc:
+            raise HTTPException(status_code=409, detail=str(exc)) from exc
 
     return app
 

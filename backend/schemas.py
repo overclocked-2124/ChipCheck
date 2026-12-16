@@ -24,6 +24,7 @@ class StartCampaignRequest(BaseModel):
 class BenchPinConfigRequest(BaseModel):
     output_pin: str = Field(..., min_length=1)
     pi_url: Optional[str] = Field(default=None)
+    reset_conflicting_fault: bool = Field(default=False)
 
 
 class ManualTestRequest(BaseModel):

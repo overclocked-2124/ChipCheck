@@ -38,7 +38,7 @@ export function Summary({
     : edges === edgesTotal ? "Fault region measured"
     : `Testing pin ${outputPin} fails: first seen at test ${s.firstFailure}`;
   const detail = !trials.length
-    ? `Start a campaign to look for input levels across ${channels.length} pins that turn testing pin ${outputPin} off.`
+    ? `Start a campaign to look for requested input levels across ${channels.length} pins that turn testing pin ${outputPin} off.`
     : !failed ? `${s.search} search tests so far. This does not prove there is no fault.`
     : edges === edgesTotal ? (s.final ? `The failing range of all ${channels.length} input pins is final.` : "Each pin has a passing test just outside both ends of its failing range.")
     : `${edges} of ${edgesTotal} range edges measured so far.`;
@@ -108,6 +108,9 @@ export function Summary({
           }
         />
       </dl>
+      <p className="border-t border-border-table px-5 py-3 text-caption-1-medium text-text-secondary">
+        Input levels and failing ranges are requested drive levels in volts (code x 3.3 / 255), not measurements. Analysis is for testing pin {outputPin}.
+      </p>
       {s.search >= MIN_RANDOM && coverage.length > 1 && (
         <p className="flex items-center gap-3 border-t border-border-table px-5 py-3 text-caption-1-medium text-text-secondary">
           <SparkLineChart data={coverage} width={90} height={24} area curve="monotoneX" color={C.accent} skipAnimation={!animate} />

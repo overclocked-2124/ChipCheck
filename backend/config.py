@@ -21,6 +21,8 @@ class BackendSettings:
     output_dir: str = "output"
     poll_interval_s: float = 0.05
     request_timeout_s: float = 15.0
+    # Shared secret that lifts blind-mode masking (X-Evaluator-Token header). None = nobody can lift it.
+    evaluator_token: Optional[str] = None
 
     @classmethod
     def from_env(cls) -> "BackendSettings":
@@ -36,6 +38,7 @@ class BackendSettings:
             output_dir=os.environ.get("CHIPCHECK_OUTPUT_DIR", "output"),
             poll_interval_s=float(os.environ.get("CHIPCHECK_POLL_INTERVAL_S", "0.05")),
             request_timeout_s=float(os.environ.get("CHIPCHECK_REQUEST_TIMEOUT_S", "15.0")),
+            evaluator_token=os.environ.get("CHIPCHECK_EVALUATOR_TOKEN") or None,
         )
 
     def resolve_contract_path(self, contract_path: str) -> Path:
