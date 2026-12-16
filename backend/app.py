@@ -24,10 +24,16 @@ from backend.campaign_manager import (
     ALL_NANO_PINS,
     CampaignManager,
     FaultLockedError,
+    StructuredApiError,
     _fallback_bench_config,
 )
 from backend.config import BackendSettings
-from backend.schemas import BenchPinConfigRequest, ManualTestRequest, StartCampaignRequest
+from backend.schemas import (
+    BenchPinConfigRequest,
+    ManualTestRequest,
+    PredictRequest,
+    StartCampaignRequest,
+)
 from chipcheck.contract import load_contract, validate_contract
 from raspberry_code.fault_profile import FaultProfileError
 
@@ -208,6 +214,8 @@ def create_app(
     def start_campaign(req: StartCampaignRequest) -> dict[str, Any]:
         try:
             managed = manager.start_campaign(req)
+        except StructuredApiError as exc:
+            raise fault_error(exc.status_code, exc.code, exc.message, exc.retryable) from exc
         except FileNotFoundError as exc:
             raise HTTPException(status_code=404, detail=str(exc)) from exc
         except ValueError as exc:
@@ -246,6 +254,39 @@ def create_app(
             raise HTTPException(status_code=404, detail=f"Campaign '{campaign_id}' not found")
         return data
 
+    @app.get("/api/campaigns/{campaign_id}/analysis")
+    def get_campaign_analysis(campaign_id: str) -> dict[str, Any]:
+        try:
+            return manager.get_campaign_analysis(campaign_id)
+        except StructuredApiError as exc:
+            raise fault_error(exc.status_code, exc.code, exc.message, exc.retryable) from exc
+
+    @app.get("/api/campaigns/{campaign_id}/slice")
+    def get_campaign_slice(
+        campaign_id: str,
+        revision: int = Query(..., ge=1),
+        x: str = Query(..., min_length=1),
+        y: str = Query(..., min_length=1),
+        anchor_id: int = Query(..., ge=1),
+    ) -> dict[str, Any]:
+        try:
+            return manager.get_campaign_slice(
+                campaign_id,
+                revision=revision,
+                x_pin=x,
+                y_pin=y,
+                anchor_id=anchor_id,
+            )
+        except StructuredApiError as exc:
+            raise fault_error(exc.status_code, exc.code, exc.message, exc.retryable) from exc
+
+    @app.post("/api/campaigns/{campaign_id}/predict")
+    def predict_campaign(campaign_id: str, req: PredictRequest) -> dict[str, Any]:
+        try:
+            return manager.predict_campaign(campaign_id, revision=req.revision, codes=req.codes)
+        except StructuredApiError as exc:
+            raise fault_error(exc.status_code, exc.code, exc.message, exc.retryable) from exc
+
     @app.get("/api/live")
     def get_live(
         pi_url: Optional[str] = Query(default=None),
@@ -257,6 +298,8 @@ def create_app(
     def run_manual_test(req: ManualTestRequest) -> dict[str, Any]:
         try:
             return manager.run_manual_test(req)
+        except StructuredApiError as exc:
+            raise fault_error(exc.status_code, exc.code, exc.message, exc.retryable) from exc
         except FileNotFoundError as exc:
             raise HTTPException(status_code=404, detail=str(exc)) from exc
         except ValueError as exc:

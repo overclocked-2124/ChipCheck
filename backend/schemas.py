@@ -9,7 +9,7 @@ from pydantic import BaseModel, Field
 class StartCampaignRequest(BaseModel):
     contract_path: str = Field(default="contracts/nano_18pin.yaml")
     output_pin: Optional[str] = Field(default=None)
-    planner: Literal["tpe", "random"] = Field(default="tpe")
+    planner: Literal["tpe", "random", "sobol", "local", "extra_trees", "subspace_gp", "gp_active"] = Field(default="tpe")
     benchmark: str = Field(default="R1")
     budget: int = Field(default=1000, ge=1, le=5000)
     seed: int = Field(default=42)
@@ -19,6 +19,14 @@ class StartCampaignRequest(BaseModel):
     mode: Literal["pi", "simulator"] = Field(default="pi")
     pi_url: Optional[str] = Field(default=None)
     settle_ms: Optional[int] = Field(default=None, ge=0, le=10000)
+    n_startup_trials: Optional[int] = Field(default=None, ge=1, le=500)
+    run_minimization: Optional[bool] = Field(default=None)
+    n_estimators: Optional[int] = Field(default=None, ge=8, le=512)
+
+
+class PredictRequest(BaseModel):
+    revision: int = Field(..., ge=1)
+    codes: list[int]
 
 
 class BenchPinConfigRequest(BaseModel):
@@ -34,6 +42,9 @@ class ManualTestRequest(BaseModel):
     settle_ms: Optional[int] = Field(default=None, ge=0, le=10000)
     contract_path: str = Field(default="contracts/nano_18pin.yaml")
     output_pin: Optional[str] = Field(default=None)
+    request_id: Optional[str] = Field(default=None)
+    revision: Optional[int] = Field(default=None, ge=1)
+    mode: Optional[Literal["pi", "simulator"]] = Field(default=None)
 
 
 class CampaignSummary(BaseModel):

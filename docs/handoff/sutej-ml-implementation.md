@@ -11,15 +11,15 @@ Give an evaluator control of a hidden three-channel rule. Ask ChipCheck to recov
 
 | Work item | Start when | Deliverable and exit condition | Website |
 |---|---|---|---|
-| [ ] ML-01 · Evidence and budget | First | One runner counts every execution and logs its origin. Invalid data cannot train the model. | WEB-01–03 |
-| [ ] ML-02 · Controls and hidden profiles | ML-01 | Deterministic fixtures, healthy control, paired baseline report and blindness test | WEB-04–05 |
-| [ ] ML-03 · Search | ML-02 | Compare tree selection with matched local sampling. Preserve the existing defaults. | WEB-06 |
-| [ ] ML-04 · Reproduction | ML-02, independent of ML-03 | A passing reference, reduced failing input and one removal test per retained pin | WEB-07 |
-| [ ] ML-05 · Behaviour model | ML-03 | Frozen predictions, independent scoring, two-channel slices and invalidation | WEB-08–09 |
-| [ ] ML-06 · Benchmark and bench | ML-01–05 | Release evidence by source, seed and profile, including negative results | WEB-10 |
-| [ ] ML-07 · Sequence testing | Repeatable reset and actual timing | Short replayable sequence whose order matters | WEB-11 |
-| [ ] ML-08 · Transfer and continuous feedback | Multiple tasks or an independent margin | Held-out improvement over cold start or margin baseline | WEB-06, WEB-10 |
-| [ ] ML-09 · Language tools | Structured evidence is stable | Validated draft tests and traceable reports with a template fallback | WEB-12 |
+| [x] ML-01 · Evidence and budget | First | Implemented on branch `sumukha-vf-ml`: `run_active_ml_search`, guarded dispatch, hard budget cap, JSONL/manifest persistence, invalid-data exclusion. Verified in `test_active_ml.py` and mock-Pi TCP E2E. Physical Nano runs pending. | WEB-01–03 |
+| [x] ML-02 · Controls and hidden profiles | ML-01 | Implemented `chipcheck/evaluation/pin17_benchmarks.py` (`S0`–`S5`, hidden variants, healthy control, blindness test, paired scorers). | WEB-04–05 |
+| [x] ML-03 · Search | ML-02 | Implemented `sobol`, `local`, `extra_trees` (v1) and `subspace_gp` (v2) in `backend/planners/` while preserving legacy `tpe`/`random` defaults. | WEB-06 |
+| [x] ML-04 · Reproduction | ML-02, independent of ML-03 | Implemented `backend/attribution.py` and `backend/minimizer.py` (3-replay confirm, intermittent Wilson CI abstention, delta debugging, 1-minimal verify). | WEB-07 |
+| [x] ML-05 · Behaviour model | ML-03 | Implemented frozen snapshots, `/analysis`, 32×32 `/slice`, `/predict`, bench-change invalidation, and idempotent `/manual-test` verification. | WEB-08–09 |
+| [x] ML-06 · Benchmark and bench | ML-01–05 | Implemented `scripts/benchmark_planners.py` (1,440 paired runs in `output/benchmarks/`) and verified mock-Pi TCP E2E. Physical Nano runs pending. | WEB-10 |
+| [ ] ML-07 · Sequence testing | Repeatable reset and actual timing | Short replayable sequence whose order matters (deferred) | WEB-11 |
+| [ ] ML-08 · Transfer and continuous feedback | Multiple tasks or an independent margin | Held-out improvement over cold start or margin baseline (deferred) | WEB-06, WEB-10 |
+| [ ] ML-09 · Language tools | Structured evidence is stable | Validated draft tests and traceable reports with a template fallback (deferred) | WEB-12 |
 
 Mark each item complete with commit, test command, result artifact and remaining limitations. The pilot below completes no production item. For a short deadline, ship ML-01 through ML-06 with the best validated strategy and defer the rest.
 
@@ -47,7 +47,7 @@ Paired bootstrap over seeds, 10,000 resamples with seed 42. **Every run found a 
 
 ## ML-01 · One path from proposal to evidence
 
-1. In [backend/schemas.py](../../backend/schemas.py) preserve `tpe` and `random` plus the existing request defaults. Add opt-in `sobol`, `local` and `extra_trees` for pin contracts. Reserve `gp_active` for measured margin support. Reject unsupported contract/planner combinations with 422. Keep ESP32 and the legacy four-input path working. Derive channel order from the resolved contract after output selection.
+1. In [backend/schemas.py](../../backend/schemas.py) preserve `tpe` and `random` plus the existing request defaults. Add opt-in `sobol`, `local`, `extra_trees` and `subspace_gp` for pin contracts. Reserve `gp_active` for measured margin support. Reject unsupported contract/planner combinations with 422. Keep ESP32 and the legacy four-input path working. Derive channel order from the resolved contract after output selection.
 2. Implement `backend/planners/base.py` with `ask(remaining) -> codes`, `tell(observation)` and optional `predict(matrix) -> score, disagreement`. Pass only ordered permitted levels, seed and valid observations. Keep rules, profile labels, benchmark identifiers, evaluation grids, hidden margin and expected pin sets outside the planner. Use separate random streams for fixture, search, repeat noise and scoring.
 3. Add `run_active_ml_search` beside `run_sutej2_search` and route in [campaign_manager.py](../../backend/campaign_manager.py). Reuse validation, executor, oracle, stop handling and `on_experiment`. Every phase uses the same guarded dispatch. Validate before dispatch, reserve a call atomically, check cancellation, execute once, persist the result, then update the model. Count timeouts and retries. Rejected proposals cost zero device calls but have a finite retry limit. A timeout with unknown completion must be reconciled before any repeat. Never treat a disconnect as device failure.
 4. For a 250-call run reserve up to 5 calls for replay, 40 for reduction and 5 for final checks. Use up to 200 for exploration and mapping. If no anchor exists, release the reserve for search and label late hits unconfirmed when checks cannot fit. Scale quotas down for smaller budgets, never exceed the cap. Use the same hard cap around legacy execution for comparisons, including boundary probes. Preserve original behaviour outside the benchmark. Persist partial results on abort.
@@ -126,10 +126,34 @@ Build `scripts/benchmark_planners.py`. First reproduce the pilot. Then freeze de
 
 ### Integration checks before the demo
 
-- [ ] Run `python -m unittest discover -s tests` and add coverage for budgets 1/32/250, cancellation inside reduction, duplicate vectors, one-class data, reordered output pins, malformed replies and reconnects. Confirm identical trials for identical seeds and observations.
-- [ ] Swap hidden profiles while replaying identical observations. Planner inputs and next proposals must remain identical. Audit network responses for leakage. Write golden vectors for mock, Pi and firmware, including maximum-length commands.
-- [ ] Run a short physical S0 smoke test, then an S1 override and S5 reset control after the bridge lands. Record actual board, source and hashes. Compare both strategies with randomized run order and fresh resets. If there is no independent readback, demonstrate seeded diagnosis and state the measurement limit.
-- [ ] Give the evaluator one unseen profile. Freeze the prediction, run it, show the reference, replay the reduced failure and remove each retained pin. Reveal the rule only after results are locked. If nothing fails, show “No failure observed in this budget.”
+- [x] Ran `.venv/bin/python -m unittest discover -s tests -v` → **153 / 153 tests passed** (covering budgets 1/32/250, cancellation inside exploration & reduction, duplicate avoidance, one-class `S5`, reordered `D11` output pin, determinism, `subspace_gp` v2, and mock-Pi fault-profile protocol).
+- [x] Verified planner blindness (`S1` vs `S2` behind identical observations produce identical proposals), verified observer endpoints leak zero blind-profile keys, and ran live 2-process TCP HTTP E2E (`uvicorn backend.app:app` ↔ `pi_server.py --mock`) on blind `S1` and `S2`.
+- [ ] Run a short physical S0 smoke test, then an S1 override and S5 reset control after connecting physical Raspberry Pi + Arduino Nano hardware. Record actual board, source and hashes. If there is no independent readback, demonstrate seeded diagnosis and state the measurement limit.
+- [ ] Give the evaluator one unseen profile on physical hardware. Freeze the prediction, run it, show the reference, replay the reduced failure and remove each retained pin. Reveal the rule only after results are locked. If nothing fails, show “No failure observed in this budget.”
+
+## Implemented v2 upgrade · Subspace-Interleaved ARD GP (`subspace_gp`)
+
+On branch `sumukha-vf-ml`, [backend/planners/subspace_gp.py](../../backend/planners/subspace_gp.py) implements an opt-in v2 active learner (`planner="subspace_gp"`) designed to overcome the 17-pin curse of dimensionality on sparse faults without sacrificing multi-region or dense-fault safety:
+
+1. **Mid-run Delta-Debugging subspace collapse (`17D → kD`).** In [backend/active_search.py](../../backend/active_search.py), when `run_minimization=True` and `budget >= 16`, the first observed `DUT_FAILURE` triggers immediate confirmation replay and Delta-Debugging reduction (`max_early_red = min(40, max(6, round(0.25 * budget)))`). Confirmed `1-minimal` pins (`k ≤ 6`) immediately seed `SubspaceGPPlanner.set_confirmed_subspace(...)`, freeing the entire remaining budget to actively map the reduced subspace instead of spending 200 calls in 17D.
+2. **Dynamic 17D ExtraTrees expansion & dense fallback.** On every batch, a lightweight 17D `ExtraTreesClassifier` (`n_estimators=48`) monitors all 17 pins using the 25% global Sobol quota and random background pin assignments:
+   - Any non-confirmed pin whose importance clears `max(0.085, 1.45/D, 1.5 * median)` is dynamically promoted into the GP subspace up to `max_subspace_dim = 6` (e.g., recovering the 4th pin of `S2` when a single anchor's `1-minimal` pattern used only 3 pins).
+   - If Delta Debugging retains `> 6` pins (e.g., `S0` 17-pin fault) or no sparse pins rise above the flat importance floor, `SubspaceGPPlanner` falls back cleanly to 17D `ExtraTreesPlanner`.
+3. **ARD Matérn-5/2 + `WhiteKernel` GP & Straddle acquisition.** Fits `ConstantKernel * Matern(nu=2.5, ARD) + WhiteKernel` over `[0, 1]^k` with bounded L-BFGS-B (`maxiter=20`) every 2nd batch and warm-started exact Cholesky refits (`optimizer=None`) on alternate batches. Scores a 1,024-point subspace pool (`768` subspace Sobol + `256` local perturbations and failure-pass boundary midpoints) via Gotovos Straddle (`1.96σ − |μ − 0.5|`) with greedy normalized-L2 diversity.
+4. **Measured simulator benchmark (`scripts/benchmark_planners.py`, 20 profiles/family × 2 budgets × 6 planners = 1,440 paired runs, peak RSS `375.04 MB`):**
+
+| Family (Hidden Variants) | Budget | Legacy `tpe` | `local` | `extra_trees` (v1) | `subspace_gp` (v2) | `subspace_gp` vs `extra_trees` AP (95% CI) |
+|---|---:|---|---|---|---|---|
+| **S0** (17-pin default) | 250 | 100% hit, no map | AP `0.061` | AP `0.062` | AP **`0.082`** (17D fallback) | — |
+| **S1** (3-pin sparse box) | 100 | 50% exact, no map | 80% exact, AP `0.136` | 80% exact, AP `0.182` | 75% exact, AP **`0.630`** | **`+0.449`** `[+.348, +.540]` |
+| **S1** (3-pin sparse box) | 250 | 100% exact, no map | 95% exact, AP `0.325` | 95% exact, AP `0.464` | 95% exact, AP **`0.874`** (Brier `0.0294`) | **`+0.410`** `[+.341, +.471]` |
+| **S2** (4-pin linear droop) | 250 | 1D slice only | AP `0.792` | AP `0.829` | AP **`0.901`** (Brier `0.0342`) | `+0.072` `[-.012, +.140]` (`+.109` vs `local`) |
+| **S3** (Disjoint dual-mode) | 100 | 0% both islands | 100% both, AP `0.227` | 100% both, AP `0.234` | 100% both, AP **`0.910`** | **`+0.675`** `[+.643, +.701]` |
+| **S3** (Disjoint dual-mode) | 250 | 0% both islands | 100% both, AP `0.356` | 100% both, AP `0.426` | 100% both, AP **`0.983`** (Brier `0.0156`) | **`+0.557`** `[+.527, +.585]` |
+| **S4** (Intermittent edge) | 250 | 4/20 no box | AP `0.293` | AP `0.386` | AP **`0.847`** (Brier `0.0172`) | **`+0.461`** `[+.390, +.526]` |
+| **S5** (Healthy control) | 250 | 0% FA (`10,796 ms` wall) | 0% FA (`15.1 ms`) | 0% FA (`14.2 ms`) | 0% FA (`14.5 ms`) | — |
+
+5. **CPU latency footprint at `budget=250` (single-threaded CPU, zero GPU):** `subspace_gp` achieved median `fit_ms p50 = 36.04 ms`, mean `fit_ms p95 = 61.04 ms` (max `136.77 ms`), `ask_ms p50 = 0.02 ms`, mean `ask_ms p95 = 30.35 ms`, and total wall time `1.31–1.42 s` per sparse campaign (compared to `~75 s` for 250 physical Arduino Nano calls at 300 ms settle). Note: because initial pre-failure exploration on a 1-bit `PASS/FAIL` oracle still receives zero gradient, `subspace_gp` does not accelerate time-to-first-failure (`42.9` mean calls on `S1`); breaking that limit requires continuous analog/timing margins (ML-08).
 
 ## ML-07 · Temporal faults
 

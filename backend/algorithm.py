@@ -87,6 +87,7 @@ def run_sutej2_search(
     confirmation_replays: int = 0,
     on_experiment: Optional[Callable[[dict[str, Any]], None]] = None,
     stop_event: Optional[threading.Event] = None,
+    max_total_calls: Optional[int] = None,
 ) -> CampaignResult:
     """Run Sutej-2 TPE/Random discovery and binary-search box localization."""
     param_specs = _extract_stepped_params(contract)
@@ -119,6 +120,9 @@ def run_sutej2_search(
 
     def is_stopped() -> bool:
         return stop_event is not None and stop_event.is_set()
+
+    def total_cap_reached() -> bool:
+        return max_total_calls is not None and result.experiments_executed >= max_total_calls
 
     def codes_to_params(codes: list[int]) -> dict[str, float]:
         return {
@@ -155,6 +159,8 @@ def run_sutej2_search(
     for _ in range(budget):
         if is_stopped():
             result.status = "stopped"
+            break
+        if total_cap_reached():
             break
 
         trial = study.ask()
@@ -214,6 +220,8 @@ def run_sutej2_search(
             if is_stopped():
                 result.status = "stopped"
                 break
+            if total_cap_reached():
+                break
             replay_config = ExperimentConfig(
                 experiment_id=next_id,
                 command="RUN_PIN_TEST",
@@ -238,11 +246,13 @@ def run_sutej2_search(
     if anchor is not None and localize_pin_ranges and not is_stopped():
         boundary_count = 0
 
-        def run_boundary_probe(probe_codes: list[int]) -> OracleOutcome:
+        def run_boundary_probe(probe_codes: list[int]) -> Optional[OracleOutcome]:
             nonlocal boundary_count
             if is_stopped():
                 result.status = "stopped"
                 return OracleOutcome.SAFETY_ABORT
+            if total_cap_reached():
+                return None
             cfg = ExperimentConfig(
                 experiment_id=next_id,
                 command="RUN_PIN_TEST",
@@ -275,6 +285,9 @@ def run_sutej2_search(
                 probe[index] = endpoint
                 outcome = run_boundary_probe(probe)
 
+                if outcome is None:
+                    complete = False
+                    break
                 if outcome == OracleOutcome.DUT_FAILURE:
                     edge_codes.append(endpoint)
                 elif outcome == OracleOutcome.PASS:
@@ -287,6 +300,9 @@ def run_sutej2_search(
                         probe = anchor.copy()
                         probe[index] = mid
                         mid_outcome = run_boundary_probe(probe)
+                        if mid_outcome is None:
+                            complete = False
+                            break
                         if mid_outcome == OracleOutcome.DUT_FAILURE:
                             fail_code = mid
                         elif mid_outcome == OracleOutcome.PASS:

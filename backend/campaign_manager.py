@@ -2,18 +2,24 @@
 
 from __future__ import annotations
 
+import copy
 import hmac
+import json
 import logging
 import threading
 import uuid
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
+from pathlib import Path
 from typing import Any, Callable, Optional
 
 import httpx
+import numpy as np
 
+from backend.active_search import run_active_ml_search
 from backend.algorithm import run_sutej2_search
 from backend.config import BackendSettings
+from backend.planners import ACTIVE_PLANNERS, predict_with_snapshot
 from backend.schemas import ManualTestRequest, StartCampaignRequest
 from chipcheck.campaign import CampaignResult, _is_binary_pin_contract, run_campaign
 from chipcheck.contract import load_contract, validate_contract
@@ -53,6 +59,17 @@ LEGACY_4PIN_FAULT_BOXES: tuple[tuple[tuple[int, int], ...], ...] = (
 
 class FaultLockedError(RuntimeError):
     """The fault profile cannot change while a campaign is running or stopping."""
+
+
+class StructuredApiError(RuntimeError):
+    """Error carrying an HTTP status code and structured {code, message, retryable} detail."""
+
+    def __init__(self, status_code: int, code: str, message: str, retryable: bool = False):
+        super().__init__(message)
+        self.status_code = status_code
+        self.code = code
+        self.message = message
+        self.retryable = retryable
 
 
 def pin_conflict_message(pin: str, blind: bool) -> str:
@@ -326,6 +343,14 @@ class ManagedCampaign:
     lease_held: bool = field(default=False, repr=False)
     lease_stop: threading.Event = field(default_factory=threading.Event, repr=False)
     lease_thread: Optional[threading.Thread] = field(default=None, repr=False)
+    run_minimization: bool = False
+    n_startup_trials: Optional[int] = None
+    n_estimators: int = 48
+    source: str = "simulator"
+    analysis_snapshots: dict[int, dict[str, Any]] = field(default_factory=dict, repr=False)
+    analysis_models: dict[int, Any] = field(default_factory=dict, repr=False)
+    latest_analysis_revision: int = 0
+    analysis_invalidated: bool = False
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -387,6 +412,12 @@ class CampaignManager:
         self._fault_blind = False
         self._fault_sync = "not_applicable"
         self._fault_sync_error: Optional[str] = None
+        self._manual_idempotency_cache: dict[str, tuple[str, dict[str, Any]]] = {}
+
+    def _invalidate_all_analyses_locked(self) -> None:
+        """Mark prior campaign analyses stale after bench pin/profile changes. Caller holds self._lock."""
+        for c in self._campaigns.values():
+            c.analysis_invalidated = True
 
     def _build_http_client(self, pi_url: str) -> Optional[httpx.Client]:
         if self.pi_http_client_factory is not None:
@@ -503,6 +534,7 @@ class CampaignManager:
             self._fault_revision += 1
             self._fault_sync = sync
             self._fault_sync_error = sync_error
+            self._invalidate_all_analyses_locked()
 
     def set_fault_profile(
         self,
@@ -722,6 +754,8 @@ class CampaignManager:
                 self._commit_fault(DEFAULT_PROFILE, False, sync, error)
                 fault_reset = True
             with self._lock:
+                if self._selected_output_pin != pin_label:
+                    self._invalidate_all_analyses_locked()
                 self._selected_output_pin = pin_label
             result = self._configure_pi_output_pin(pin_label, pi_url)
             if fault_reset:
@@ -821,13 +855,36 @@ class CampaignManager:
         elif contract.contract_id == "nano_5led_v1":
             resolved_output_pin = "D10"
 
+        if req.planner == "gp_active":
+            raise StructuredApiError(
+                422,
+                "UNSUPPORTED_PLANNER",
+                "Planner 'gp_active' is reserved for measured margin targets and is not implemented yet",
+                False,
+            )
+
+        is_binary_pin = _is_binary_pin_contract(contract)
+        is_active = req.planner in ACTIVE_PLANNERS
+        if is_active and not is_binary_pin:
+            raise StructuredApiError(
+                422,
+                "INCOMPATIBLE_PLANNER",
+                f"Planner '{req.planner}' requires a stepped pin contract",
+                False,
+            )
+
         target_pi_url = (req.pi_url or self.settings.pi_url).rstrip("/")
         campaign_id = f"{req.planner}_{contract.contract_id}_s{req.seed}_{uuid.uuid4().hex[:8]}"
         algorithm_name = (
-            f"sutej2_{req.planner}"
-            if _is_binary_pin_contract(contract)
-            else "chipcheck_legacy"
+            f"active_{req.planner}"
+            if is_active
+            else (f"sutej2_{req.planner}" if is_binary_pin else "chipcheck_legacy")
         )
+        eff_localize = False if is_active else req.localize_pin_ranges
+        eff_run_minimization = bool(req.run_minimization) if req.run_minimization is not None else False
+        eff_startup = min(req.n_startup_trials or 32, req.budget) if is_active else None
+        eff_estimators = req.n_estimators or 48
+        source_label = "seeded_nano" if req.mode == "pi" else "simulator"
         uses_profile_pins = contract.contract_id == "nano_18pin_v1" and resolved_output_pin is not None
 
         with self._fault_lock:
@@ -876,10 +933,14 @@ class CampaignManager:
                 budget=req.budget,
                 seed=req.seed,
                 single_region=req.single_region,
-                localize_pin_ranges=req.localize_pin_ranges,
+                localize_pin_ranges=eff_localize,
                 confirmation_replays=req.confirmation_replays,
                 fault_snapshot=snapshot,
                 lease_held=lease_held,
+                run_minimization=eff_run_minimization,
+                n_startup_trials=eff_startup,
+                n_estimators=eff_estimators,
+                source=source_label,
             )
             try:
                 with self._lock:
@@ -990,6 +1051,9 @@ class CampaignManager:
                     "duration_ms": pi_item.get("duration_ms") if pi_item else None,
                     "completed_at": completed_at,
                 }
+                for extra_key in ("predicted_before", "model_revision", "elapsed_ms", "repeat_of"):
+                    if extra_key in event:
+                        record[extra_key] = event[extra_key]
                 live_snapshot = (
                     dict(executor.last_live_state)
                     if isinstance(executor, RaspiHttpExecutor) and executor.last_live_state
@@ -1010,7 +1074,34 @@ class CampaignManager:
                         )
                     self._latest_live_state = live_snapshot
 
-            if is_binary_pin:
+            def on_analysis_snapshot(public_snapshot: dict[str, Any], model_bundle: dict[str, Any]) -> None:
+                rev = int(public_snapshot["revision"])
+                with self._lock:
+                    managed.analysis_snapshots[rev] = public_snapshot
+                    managed.analysis_models[rev] = model_bundle
+                    managed.latest_analysis_revision = rev
+
+            if managed.planner in ACTIVE_PLANNERS:
+                assert executor is not None
+                persist_dir = Path(self.settings.output_dir) / "campaigns" / managed.campaign_id
+                result = run_active_ml_search(
+                    contract=managed.contract,
+                    executor=executor,
+                    campaign_id=managed.campaign_id,
+                    planner_type=req.planner,
+                    budget=req.budget,
+                    seed=req.seed,
+                    n_startup_trials=managed.n_startup_trials or min(32, req.budget),
+                    n_estimators=managed.n_estimators,
+                    confirmation_replays=req.confirmation_replays,
+                    run_minimization=managed.run_minimization,
+                    source=managed.source,
+                    on_experiment=on_experiment,
+                    on_analysis_snapshot=on_analysis_snapshot,
+                    stop_event=managed.stop_event,
+                    persist_dir=persist_dir,
+                )
+            elif is_binary_pin:
                 assert executor is not None
                 result = run_sutej2_search(
                     contract=managed.contract,
@@ -1151,7 +1242,221 @@ class CampaignManager:
             "error": pi_info.get("error"),
         }
 
+    def get_campaign_analysis(self, campaign_id: str) -> dict[str, Any]:
+        with self._lock:
+            c = self._campaigns.get(campaign_id)
+            if c is None:
+                raise StructuredApiError(404, "CAMPAIGN_NOT_FOUND", f"Campaign '{campaign_id}' not found", False)
+            if c.latest_analysis_revision > 0 and c.latest_analysis_revision in c.analysis_snapshots:
+                snap = copy.deepcopy(c.analysis_snapshots[c.latest_analysis_revision])
+                snap["invalidated"] = bool(c.analysis_invalidated)
+                return snap
+            state = (
+                "error" if c.status == "failed"
+                else "stopped" if c.status == "stopped"
+                else "ready" if c.status == "completed"
+                else "collecting"
+            )
+            return {
+                "campaign_id": c.campaign_id,
+                "revision": c.latest_analysis_revision,
+                "through_experiment_id": c.experiments[-1]["experiment_id"] if c.experiments else 0,
+                "source": c.source,
+                "state": state,
+                "calls_used": len(c.experiments),
+                "budget": c.budget,
+                "ordered_pins": list(c.input_pins),
+                "effective_levels": [256] * len(c.input_pins),
+                "ranking": None,
+                "reduction": None,
+                "metrics": {
+                    "validation_n": 0,
+                    "average_precision": None,
+                    "brier": None,
+                    "calibrated": False,
+                    "fit_ms": None,
+                    "ask_ms": None,
+                },
+                "invalidated": bool(c.analysis_invalidated),
+            }
+
+    def _get_active_model_bundle(self, campaign_id: str, revision: int) -> tuple[dict[str, Any], dict[str, Any]]:
+        with self._lock:
+            c = self._campaigns.get(campaign_id)
+            if c is None:
+                raise StructuredApiError(404, "CAMPAIGN_NOT_FOUND", f"Campaign '{campaign_id}' not found", False)
+            if c.analysis_invalidated:
+                raise StructuredApiError(
+                    409,
+                    "STALE_REVISION",
+                    "Campaign analysis was invalidated by a bench configuration or profile change",
+                    False,
+                )
+            if c.latest_analysis_revision <= 0 or revision != c.latest_analysis_revision:
+                raise StructuredApiError(
+                    409,
+                    "STALE_REVISION",
+                    f"Requested revision {revision} does not match latest revision {c.latest_analysis_revision}",
+                    False,
+                )
+            bundle = c.analysis_models.get(revision)
+            pub_snap = c.analysis_snapshots.get(revision)
+            if bundle is None or pub_snap is None:
+                raise StructuredApiError(
+                    409,
+                    "ANALYSIS_UNAVAILABLE",
+                    "Model snapshot is not available for this campaign revision",
+                    False,
+                )
+            return bundle, pub_snap
+
+    def get_campaign_slice(
+        self,
+        campaign_id: str,
+        revision: int,
+        x_pin: str,
+        y_pin: str,
+        anchor_id: int,
+    ) -> dict[str, Any]:
+        bundle, _ = self._get_active_model_bundle(campaign_id, revision)
+        ordered_pins: list[str] = bundle["pin_names"]
+        allowed_levels: list[list[int]] = bundle["allowed_levels"]
+        records_by_id: dict[int, tuple[tuple[int, ...], bool]] = bundle["valid_records_by_id"]
+        surrogate = bundle["surrogate"]
+
+        if x_pin not in ordered_pins or y_pin not in ordered_pins or x_pin == y_pin:
+            raise StructuredApiError(
+                422,
+                "INVALID_PIN",
+                f"Pins x={x_pin!r} and y={y_pin!r} must be distinct pins in {ordered_pins}",
+                False,
+            )
+        if anchor_id not in records_by_id:
+            raise StructuredApiError(
+                404,
+                "ANCHOR_NOT_FOUND",
+                f"Anchor trial experiment_id={anchor_id} was not found in snapshot {revision}",
+                False,
+            )
+
+        anchor_codes, _ = records_by_id[anchor_id]
+        x_idx = ordered_pins.index(x_pin)
+        y_idx = ordered_pins.index(y_pin)
+
+        def sample_32(lvls: list[int]) -> list[int]:
+            if len(lvls) <= 32:
+                return list(lvls)
+            indices = np.linspace(0, len(lvls) - 1, 32).round().astype(int)
+            return [int(lvls[int(i)]) for i in indices]
+
+        x_codes = sample_32(allowed_levels[x_idx])
+        y_codes = sample_32(allowed_levels[y_idx])
+        fixed_codes = {
+            pin: int(anchor_codes[i])
+            for i, pin in enumerate(ordered_pins)
+            if i not in (x_idx, y_idx)
+        }
+
+        nx, ny = len(x_codes), len(y_codes)
+        base = np.tile(np.asarray(anchor_codes, dtype=np.float32), (ny * nx, 1))
+        xs = np.tile(np.asarray(x_codes, dtype=np.float32), ny)
+        ys = np.repeat(np.asarray(y_codes, dtype=np.float32), nx)
+        base[:, x_idx] = xs
+        base[:, y_idx] = ys
+
+        scores, disagreements = predict_with_snapshot(surrogate, base)
+        score_grid = [
+            [round(float(scores[yi * nx + xi]), 6) for xi in range(nx)]
+            for yi in range(ny)
+        ]
+        disagreement_grid = [
+            [round(float(disagreements[yi * nx + xi]), 6) for xi in range(nx)]
+            for yi in range(ny)
+        ]
+
+        matching_trial_ids = sorted(
+            eid
+            for eid, (codes, _) in records_by_id.items()
+            if all(codes[i] == anchor_codes[i] for i in range(len(ordered_pins)) if i not in (x_idx, y_idx))
+        )
+
+        return {
+            "campaign_id": campaign_id,
+            "revision": revision,
+            "x": x_pin,
+            "y": y_pin,
+            "anchor_id": anchor_id,
+            "x_codes": x_codes,
+            "y_codes": y_codes,
+            "fixed_codes": fixed_codes,
+            "score": score_grid,
+            "disagreement": disagreement_grid,
+            "matching_trial_ids": matching_trial_ids,
+        }
+
+    def predict_campaign(self, campaign_id: str, revision: int, codes: list[int]) -> dict[str, Any]:
+        bundle, pub_snap = self._get_active_model_bundle(campaign_id, revision)
+        ordered_pins: list[str] = bundle["pin_names"]
+        allowed_levels: list[list[int]] = bundle["allowed_levels"]
+        surrogate = bundle["surrogate"]
+
+        if len(codes) != len(ordered_pins):
+            raise StructuredApiError(
+                422,
+                "INVALID_CODES",
+                f"Expected {len(ordered_pins)} codes, got {len(codes)}",
+                False,
+            )
+        clean_codes: list[int] = []
+        for idx, (val, lvls) in enumerate(zip(codes, allowed_levels)):
+            if isinstance(val, bool) or not isinstance(val, int) or val not in lvls:
+                raise StructuredApiError(
+                    422,
+                    "INVALID_CODES",
+                    f"Code {val!r} for pin {ordered_pins[idx]} is outside allowed levels",
+                    False,
+                )
+            clean_codes.append(int(val))
+
+        scores, disagreements = predict_with_snapshot(
+            surrogate,
+            np.asarray([clean_codes], dtype=np.float32),
+        )
+        return {
+            "revision": revision,
+            "codes": clean_codes,
+            "score": round(float(scores[0]), 6),
+            "disagreement": round(float(disagreements[0]), 6),
+            "calibrated": bool((pub_snap.get("metrics") or {}).get("calibrated", False)),
+        }
+
     def run_manual_test(self, req: ManualTestRequest) -> dict[str, Any]:
+        req_fingerprint: Optional[str] = None
+        if req.request_id is not None:
+            req_fingerprint = json.dumps(
+                {
+                    "contract_path": req.contract_path,
+                    "output_pin": req.output_pin,
+                    "campaign_id": req.campaign_id,
+                    "revision": req.revision,
+                    "mode": req.mode,
+                    "inputs": {k: req.inputs[k] for k in sorted(req.inputs)},
+                },
+                sort_keys=True,
+            )
+            with self._lock:
+                cached = self._manual_idempotency_cache.get(req.request_id)
+                if cached is not None:
+                    cached_fp, cached_resp = cached
+                    if cached_fp != req_fingerprint:
+                        raise StructuredApiError(
+                            409,
+                            "IDEMPOTENCY_CONFLICT",
+                            f"request_id '{req.request_id}' was already used with a different payload",
+                            False,
+                        )
+                    return copy.deepcopy(cached_resp)
+
         contract_file = self.settings.resolve_contract_path(req.contract_path)
         if not contract_file.exists():
             raise FileNotFoundError(f"Contract not found: {req.contract_path}")
@@ -1159,10 +1464,11 @@ class CampaignManager:
         with self._lock:
             if self._campaign_active_locked():
                 raise RuntimeError("A campaign is running; manual tests are disabled until it ends")
-            if self._fault_sync in ("pending", "failed"):
+            if req.mode != "simulator" and self._fault_sync in ("pending", "failed"):
                 raise RuntimeError(
                     f"The fault profile is {self._fault_sync} on the Pi; re-apply or reset it before a manual test"
                 )
+            current_profile = self._fault_profile
         if contract.contract_id == "nano_18pin_v1":
             with self._lock:
                 candidate = req.output_pin or self._selected_output_pin or "D10"
@@ -1170,6 +1476,26 @@ class CampaignManager:
             contract = build_18pin_contract(contract, out_pin)
         else:
             out_pin = None
+
+        frozen_pred: Optional[dict[str, Any]] = None
+        if req.revision is not None:
+            if not req.campaign_id:
+                raise StructuredApiError(
+                    422,
+                    "MISSING_CAMPAIGN_ID",
+                    "campaign_id is required when revision is provided",
+                    False,
+                )
+            bundle, pub_snap = self._get_active_model_bundle(req.campaign_id, req.revision)
+            pred_codes: list[int] = []
+            for pdef in contract.parameters:
+                if pdef.name not in req.inputs:
+                    raise StructuredApiError(422, "INVALID_CODES", f"Missing pin {pdef.name!r}", False)
+                val = float(req.inputs[pdef.name])
+                step = pdef.step or (3.3 / 255)
+                low = pdef.low if pdef.low is not None else 0.0
+                pred_codes.append(int(round((val - low) / step)))
+            frozen_pred = self.predict_campaign(req.campaign_id, req.revision, pred_codes)
 
         with self._lock:
             exp_id = self._manual_counter
@@ -1185,41 +1511,89 @@ class CampaignManager:
         if reasons:
             raise ValueError("; ".join(reasons))
 
-        target_pi_url = (req.pi_url or self.settings.pi_url).rstrip("/")
-        client = self._build_http_client(target_pi_url)
-        executor = RaspiHttpExecutor(
-            base_url=target_pi_url,
-            campaign_id=campaign_id,
-            token=self.settings.pi_token,
-            poll_interval_s=self.settings.poll_interval_s,
-            timeout_s=self.settings.request_timeout_s,
-            settle_ms=req.settle_ms,
-            http_client=client,
-        )
-        executor.set_phase("manual")
-        try:
-            if out_pin is not None:
-                executor.configure_output_pin(out_pin)
-            exec_res = executor.execute(config)
+        if req.mode == "simulator":
+            sim_profile = current_profile if current_profile.mode != "default" else None
+            local_exec = _LocalMockNanoExecutor(
+                contract,
+                output_pin=out_pin or "D10",
+                fault_profile=sim_profile,
+            )
+            exec_res = local_exec.execute(config)
             verdict = evaluate(exec_res, contract, config=config)
-            pi_item = executor.last_pi_item or {}
-            live_state = executor.last_live_state
-            if live_state:
-                with self._lock:
-                    self._latest_live_state = dict(live_state)
-            return {
+            channels = _synthesize_channels(
+                contract, config, exec_res, verdict.outcome, output_pin=out_pin
+            )
+            response = {
                 "campaign_id": campaign_id,
                 "experiment_id": exp_id,
                 "status": exec_res.status.value,
                 "outcome": verdict.outcome.value,
-                "passed": pi_item.get("passed", verdict.outcome == OracleOutcome.PASS),
-                "verdict": pi_item.get("verdict"),
+                "passed": verdict.outcome == OracleOutcome.PASS,
+                "verdict": "PASS" if verdict.outcome == OracleOutcome.PASS else "FAIL",
                 "inputs": dict(config.parameters),
                 "metrics": dict(exec_res.results),
-                "channels": pi_item.get("channels", []),
-                "nano_raw_reply": pi_item.get("nano_raw_reply"),
-                "duration_ms": pi_item.get("duration_ms"),
-                "live_state": live_state,
+                "channels": channels,
+                "nano_raw_reply": None,
+                "duration_ms": None,
+                "live_state": {
+                    "experiment_id": exp_id,
+                    "status": exec_res.status.value,
+                    "channels": channels,
+                    "updated_at": _utc_now_iso(),
+                },
             }
-        finally:
-            executor.close()
+        else:
+            target_pi_url = (req.pi_url or self.settings.pi_url).rstrip("/")
+            client = self._build_http_client(target_pi_url)
+            executor = RaspiHttpExecutor(
+                base_url=target_pi_url,
+                campaign_id=self._manual_campaign_id,
+                token=self.settings.pi_token,
+                poll_interval_s=self.settings.poll_interval_s,
+                timeout_s=self.settings.request_timeout_s,
+                settle_ms=req.settle_ms,
+                http_client=client,
+            )
+            executor.set_phase("manual")
+            try:
+                if out_pin is not None:
+                    executor.configure_output_pin(out_pin)
+                exec_res = executor.execute(config)
+                verdict = evaluate(exec_res, contract, config=config)
+                pi_item = executor.last_pi_item or {}
+                live_state = executor.last_live_state
+                if live_state:
+                    with self._lock:
+                        self._latest_live_state = dict(live_state)
+                response = {
+                    "campaign_id": campaign_id,
+                    "experiment_id": exp_id,
+                    "status": exec_res.status.value,
+                    "outcome": verdict.outcome.value,
+                    "passed": pi_item.get("passed", verdict.outcome == OracleOutcome.PASS),
+                    "verdict": pi_item.get("verdict"),
+                    "inputs": dict(config.parameters),
+                    "metrics": dict(exec_res.results),
+                    "channels": pi_item.get("channels", []),
+                    "nano_raw_reply": pi_item.get("nano_raw_reply"),
+                    "duration_ms": pi_item.get("duration_ms"),
+                    "live_state": live_state,
+                }
+            finally:
+                executor.close()
+
+        if frozen_pred is not None:
+            response["verification"] = {
+                "request_id": req.request_id,
+                "revision": req.revision,
+                "predicted_before": frozen_pred["score"],
+                "disagreement_before": frozen_pred["disagreement"],
+                "calibrated": frozen_pred["calibrated"],
+                "observed_failed": response["outcome"] == OracleOutcome.DUT_FAILURE.value,
+            }
+
+        if req.request_id is not None and req_fingerprint is not None:
+            with self._lock:
+                self._manual_idempotency_cache[req.request_id] = (req_fingerprint, copy.deepcopy(response))
+
+        return response
