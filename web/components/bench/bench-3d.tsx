@@ -3,6 +3,7 @@
 import { useEffect, useRef, useState } from "react";
 import * as THREE from "three";
 import { OrbitControls } from "three/addons/controls/OrbitControls.js";
+import { ViewHelper } from "three/addons/helpers/ViewHelper.js";
 import { toDuty, type ChannelDef, type NanoPin, type Trial } from "@/lib/contract";
 import { addHardware } from "./hardware-3d";
 import { addSignals } from "./signals-3d";
@@ -38,11 +39,11 @@ const FOCUS: Record<View, THREE.Vector3> = {
 
 // Bounds include the cables and camera so each preset fits its whole assembly.
 const BOUNDS: Record<View, [number, number, number, number, number, number]> = {
-  bench: [-16, 300, -1, 42, 0, 240],
+  bench: [-46, 300, -1, 42, 0, 240],
   nano: [140, 184, 8, 36, 101, 162],
   controller: [126, 193, 5, 36, 0, 60],
   pi: [-17, 120, 0, 30, 151, 227],
-  left: [4, 46, 0, 25, 9, 134],
+  left: [-30, 46, 0, 25, 9, 134],
   right: [240, 284, 0, 25, 43, 177],
 };
 
@@ -117,11 +118,12 @@ export function Bench3D({ view, viewRevision, outputPin, channels, trial, inspec
       return;
     }
     setAvailable(true);
-    renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+    renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 1.5));
     renderer.outputColorSpace = THREE.SRGBColorSpace;
     renderer.toneMapping = THREE.ACESFilmicToneMapping;
     renderer.toneMappingExposure = 1;
     renderer.setClearColor(0x000000, 0);
+    renderer.autoClear = false; // the orientation ball draws into the same canvas after the scene
     renderer.domElement.className = "absolute inset-0 h-full w-full touch-none outline-none";
     renderer.domElement.setAttribute("aria-label", "Interactive 3D electronics bench. Drag to orbit, scroll to zoom, right-drag to pan.");
     renderer.domElement.tabIndex = 0;
@@ -146,11 +148,16 @@ export function Bench3D({ view, viewRevision, outputPin, channels, trial, inspec
     });
     const flow = createFlow(group, interactive);
     const glow = createGlow(group, interactive);
-    const camera = new THREE.PerspectiveCamera(37, 1, 0.1, 1800);
+    const camera = new THREE.PerspectiveCamera(37, 1, 2, 1800);
     camera.position.set(410, 340, 500);
     const controls = new OrbitControls(camera, renderer.domElement);
     controls.target.copy(FOCUS.bench);
-    controls.enableDamping = false;
+    // Smooth, inertial orbit. One finger turns the bench, two fingers pinch to zoom and drag to pan.
+    controls.enableDamping = true;
+    controls.dampingFactor = 0.12;
+    controls.rotateSpeed = 0.85;
+    controls.zoomSpeed = 0.9;
+    controls.touches = { ONE: THREE.TOUCH.ROTATE, TWO: THREE.TOUCH.DOLLY_PAN };
     controls.enablePan = true;
     controls.zoomToCursor = true;
     controls.minDistance = 20;
@@ -161,15 +168,66 @@ export function Bench3D({ view, viewRevision, outputPin, channels, trial, inspec
     controls.addEventListener("change", cameraChanged);
     let frame = 0;
     let animate = false;
-    function draw() { renderer.render(scene, camera); }
+    // Orientation ball, top right: shows which way the bench faces, and a tap on an axis turns the view to it.
+    const helper = new ViewHelper(camera, renderer.domElement);
+    helper.setLabels("X", "Y", "Z");
+    helper.location = { top: 6, right: 6, bottom: 0, left: null };
+    helper.center = controls.target;
+    function draw() {
+      renderer.clear();
+      renderer.render(scene, camera);
+      helper.render(renderer);
+    }
+    // While the camera is still gliding (inertia, ball turn, reset) keep updating until it settles.
+    let glide = 0;
+    let settle = 0;
+    let lastGlide = 0;
+    function glideStep(now: number) {
+      glide = 0;
+      const dt = Math.min(0.05, (now - (lastGlide || now)) / 1000);
+      lastGlide = now;
+      if (helper.animating) helper.update(dt);
+      const moved = controls.update();
+      settle = moved || helper.animating ? 0 : settle + 1;
+      if (settle < 4) glide = requestAnimationFrame(glideStep); else lastGlide = 0;
+    }
+    function kick() { settle = 0; if (!glide) glide = requestAnimationFrame(glideStep); }
+    controls.addEventListener("start", kick);
+    // Double-tap or double-click the bench to bring the whole view back.
+    function resetView() {
+      const from = { p: camera.position.clone(), t: controls.target.clone() };
+      fitPreset(camera, controls, viewRef.current);
+      const to = { p: camera.position.clone(), t: controls.target.clone() };
+      camera.position.copy(from.p); controls.target.copy(from.t);
+      const begin = performance.now();
+      const tween = (now: number) => {
+        const k = Math.min(1, (now - begin) / 380), e = 1 - Math.pow(1 - k, 3);
+        camera.position.lerpVectors(from.p, to.p, e);
+        controls.target.lerpVectors(from.t, to.t, e);
+        controls.update();
+        if (k < 1) requestAnimationFrame(tween);
+      };
+      requestAnimationFrame(tween);
+    }
+    // Animation runs at 30 fps and only while the bench is on screen; the eye cannot tell, and the GPU gets half the work.
+    let lastDraw = 0;
+    let visible = true;
     function step(now: number) {
       frame = 0;
+      if (!visible || document.hidden) { animate = true; return; }
+      if (now - lastDraw < 32) { frame = requestAnimationFrame(step); return; }
+      lastDraw = now;
       const flowActive = flow.tick(now / 1000);
       const glowActive = glow.tick(now / 1000);
       draw();
       animate = flowActive || glowActive;
       if (animate) frame = requestAnimationFrame(step);
     }
+    const watch = new IntersectionObserver(([entry]) => {
+      visible = Boolean(entry?.isIntersecting);
+      if (visible && animate && !frame) frame = requestAnimationFrame(step);
+    });
+    watch.observe(el);
     function refresh() {
       // Update both systems at the same timestamp before drawing.
       const now = performance.now();
@@ -231,6 +289,7 @@ export function Bench3D({ view, viewRevision, outputPin, channels, trial, inspec
     let downAt: [number, number] | null = null;
     const onDown = (event: PointerEvent) => { downAt = [event.clientX, event.clientY]; };
     const onClick = (event: PointerEvent) => {
+      if (helper.handleClick(event)) { downAt = null; kick(); return; }
       if (downAt && Math.hypot(event.clientX - downAt[0], event.clientY - downAt[1]) > 5) { downAt = null; return; }
       downAt = null;
       const found = projectHit(event);
@@ -247,18 +306,25 @@ export function Bench3D({ view, viewRevision, outputPin, channels, trial, inspec
     renderer.domElement.addEventListener("pointerleave", onLeave);
     renderer.domElement.addEventListener("pointerdown", onDown);
     renderer.domElement.addEventListener("click", onClick);
+    const onDouble = (event: MouseEvent) => { if (!projectHit(event as PointerEvent)) resetView(); };
+    renderer.domElement.addEventListener("dblclick", onDouble);
     const clearHover = () => { pinned.current = false; pinnedTarget.current = null; setHover(null); onInspect(null); };
     renderer.domElement.addEventListener("wheel", clearHover, { passive: true });
     runtime.current = { renderer, scene, camera, controls, group, resize, interactive, flow, glow, labels, refresh };
     draw();
     return () => {
       cancelAnimationFrame(frame);
+      watch.disconnect();
       resize.disconnect();
       cancelAnimationFrame(moveFrame);
       renderer.domElement.removeEventListener("pointermove", onMove);
       renderer.domElement.removeEventListener("pointerleave", onLeave);
       renderer.domElement.removeEventListener("pointerdown", onDown);
       renderer.domElement.removeEventListener("click", onClick);
+      renderer.domElement.removeEventListener("dblclick", onDouble);
+      cancelAnimationFrame(glide);
+      controls.removeEventListener("start", kick);
+      helper.dispose();
       renderer.domElement.removeEventListener("wheel", clearHover);
       controls.removeEventListener("change", cameraChanged);
       labels.dispose();
@@ -421,7 +487,7 @@ export function Bench3D({ view, viewRevision, outputPin, channels, trial, inspec
     {available === false && <div className="absolute inset-0 bg-background-primary-default">{fallback}</div>}
     {available !== false && <>
       <div className="pointer-events-none absolute inset-0 bg-[radial-gradient(ellipse_at_48%_43%,rgba(95,142,199,0.14),transparent_67%)]" />
-      <p className="pointer-events-none absolute bottom-3 left-3 z-10 rounded-full border border-white/15 bg-[#121a26]/80 px-3 py-1.5 text-[11px] text-white/75">Drag to orbit · scroll to zoom · right-drag to pan · tap a part to pin details</p>
+      <p className="pointer-events-none absolute bottom-3 left-3 z-10 rounded-full border border-white/15 bg-[#121a26]/80 px-3 py-1.5 text-[11px] text-white/75">Drag to orbit · pinch or scroll to zoom · two fingers or right-drag to pan · double-tap to reset · tap a part for details</p>
       {hover && <div className="pointer-events-none absolute z-10 max-w-56 rounded-lg border border-white/20 bg-[#121a26]/95 px-3 py-2 text-xs text-white shadow-xl" style={{
         left: hover.x + (hover.x > (host.current?.clientWidth ?? 700) / 2 ? -14 : 14),
         transform: hover.x > (host.current?.clientWidth ?? 700) / 2 ? "translateX(-100%)" : undefined,

@@ -1,6 +1,6 @@
 """Record real ChipCheck campaigns (in-process mock Nano) into runs.json.
 
-Run from the repository root: .venv/bin/python web/components/gallery/make_runs.py
+Run from the repository root: .venv/bin/python web/components/evidence/make_runs.py
 """
 import json, sys, tempfile, time
 sys.path.insert(0, ".")
@@ -33,7 +33,7 @@ for s in range(1, 31):
     for p in ("tpe", "random"):
         r = run(p, s, 120, False, False)
         seeds.append({"planner": p, "seed": s, "fails": "".join(str(x[2]) for x in r["rows"] if x[1] < 2)})
-json.dump({"main": main, "demo": demo, "seeds": seeds}, open("web/components/gallery/runs.json", "w"), separators=(",", ":"))
+json.dump({"main": main, "demo": demo, "seeds": seeds}, open("web/components/evidence/runs.json", "w"), separators=(",", ":"))
 for k, r in {**main, "demo": demo}.items():
     ph = [sum(1 for x in r["rows"] if x[1] == i) for i in range(4)]
     hit = [sum(x[2] for x in r["rows"] if x[1] == i) for i in range(4)]

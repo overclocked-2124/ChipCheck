@@ -14,7 +14,11 @@ import Link from "next/link";
 import { RiCpuLine } from "@remixicon/react";
 import { ChartTheme } from "@/components/charts/chart-theme";
 import { FaultWindow } from "./analytics";
-import { RangeDial } from "./range-dial";
+import { Lazy, useThrottled } from "./lazy";
+import { PinHeat } from "./pin-heat";
+import { isFail, isJudged } from "@/lib/stats";
+import { Evidence } from "./evidence";
+import { FaultCombos, FindingRate, VoltageShift } from "./search-insight";
 import { Timeline } from "./timeline";
 import { Pace } from "./pace";
 import { Pairs } from "./pairs";
@@ -25,6 +29,7 @@ import { TrialTable } from "./trial-table";
 import { BenchMap, SOURCE_LABEL } from "./bench-map";
 import { FaultProfilePanel } from "./fault-profile-panel";
 import { InfoNotice, PinConflictNotice } from "./notices";
+import { SearchLive } from "@/components/algorithm/search-live";
 
 const API_URL = process.env.NEXT_PUBLIC_API_URL;
 const DEVICES: [keyof Devices, string][] = [["backend", "Backend"], ["pi", "Raspberry Pi"], ["nano", "Nano"]];
@@ -54,7 +59,9 @@ export function Dashboard() {
     );
   };
 
-  const trials = useDeferredValue(state.trials);
+  const live = useDeferredValue(state.trials);
+  // Charts and logs follow at about two updates a second; the bench and the timeline cursor stay immediate.
+  const trials = useThrottled(live, 700);
   const active = Boolean(state.campaign && ACTIVE.includes(state.campaign.status));
   // The bench as it is now (controls, bench figure, fault editor)...
   const benchOutput = state.campaign && active ? state.campaign.outputPin : state.outputPin;
@@ -99,7 +106,7 @@ export function Dashboard() {
                 </Chip>
               );
             })}
-            <Link href="/gallery" className="px-2 text-body-medium text-(--accent-ink) underline-offset-4 hover:underline">Chart gallery</Link>
+            <Link href="/algorithm" className="px-2 text-body-medium text-(--accent-ink) underline-offset-4 hover:underline">How the search works</Link>
             <ThemeToggle appearance="segmented" size="small" />
           </div>
         </header>
@@ -124,18 +131,7 @@ export function Dashboard() {
           <Skeleton className="h-96 rounded-3xl" />
         ) : (
           <>
-            <Summary trials={trials} campaign={state.campaign} channels={channels} outputPin={outputPin} animate={!fast} />
-            <div className="grid items-start gap-4 xl:grid-cols-[minmax(0,1fr)_19rem]">
-              <BenchFigure
-                trial={staleAnalysis ? undefined : shown}
-                channels={benchChannels}
-                outputPin={benchOutput}
-                canSelectOutputPin={canSelectOutputPin}
-                onSelectOutputPin={(pin) => changePin(pin)}
-                running={active}
-                replaying={!staleAnalysis && Boolean(replayed)}
-                onLive={() => setSelected(null)}
-              />
+            <div className="grid items-stretch gap-4 xl:grid-cols-2">
               <Controls
                 campaign={state.campaign}
                 trials={state.trials}
@@ -147,28 +143,72 @@ export function Dashboard() {
                 onStart={(request) => { setSelected(null); run(source.start(request)); }}
                 onCommand={(action) => run(source.command(action))}
               />
+              <Summary trials={trials} campaign={state.campaign} channels={channels} outputPin={outputPin} animate={!fast} />
             </div>
-            <div className="grid items-start gap-4 xl:grid-cols-[minmax(0,1fr)_19rem]">
-              <FaultProfilePanel
-                fault={state.fault}
-                inputPins={benchChannels.map((c) => c.pin)}
+            <div>
+              <BenchFigure
+                trial={staleAnalysis ? undefined : shown}
+                channels={benchChannels}
                 outputPin={benchOutput}
-                active={active}
-                connected={connected}
-                onApply={(profile, blind) => source.setFaultProfile(profile, blind)}
-                onReset={() => source.resetFaultProfile()}
+                canSelectOutputPin={canSelectOutputPin}
+                onSelectOutputPin={(pin) => changePin(pin)}
+                running={active}
+                replaying={!staleAnalysis && Boolean(replayed)}
+                onLive={() => setSelected(null)}
+                failedIds={trials.filter((t) => isJudged(t) && isFail(t)).map((t) => t.id)}
+                onReview={(id) => setSelected(id)}
               />
-              <BenchMap source={benchSource} lost={lost} capabilities={state.capabilities} inputPins={benchChannels.map((c) => c.pin)} outputPin={benchOutput} />
             </div>
-            <FaultWindow trials={trials} regions={regions} channels={channels} selected={shown} />
-            <div className="grid items-start gap-4 xl:grid-cols-[3fr_2fr]">
-              <Timeline trials={trials} channels={channels} selected={shown} onSelect={setSelected} animate={!fast} />
-              <RangeDial trials={trials} regions={regions} channels={channels} />
-            </div>
-            <Pairs trials={trials} regions={regions} channels={channels} selected={shown} onSelect={setSelected} animate={!fast} />
-            <Parallel trials={trials} regions={regions} channels={channels} selected={replayed} onSelect={setSelected} />
-            <Pace trials={trials} channels={channels} budget={state.campaign?.budget ?? 1000} animate={!fast} />
-            <TrialTable trials={state.trials} channels={channels} outputPin={outputPin} onSelect={setSelected} />
+            <Lazy>
+              <FaultWindow trials={trials} regions={regions} channels={channels} selected={shown} />
+            </Lazy>
+            <Lazy>
+              <div className="grid items-start gap-4 xl:grid-cols-[3fr_2fr]">
+                <Timeline trials={trials} channels={channels} selected={shown} onSelect={setSelected} animate={!fast} />
+                <PinHeat trials={trials} channels={channels} />
+              </div>
+            </Lazy>
+            <Lazy>
+              <Parallel trials={trials} regions={regions} channels={channels} selected={replayed} onSelect={setSelected} />
+            </Lazy>
+            <Lazy>
+              <TrialTable trials={trials} channels={channels} outputPin={outputPin} onSelect={setSelected} />
+
+              <SearchLive trials={trials} campaign={state.campaign} channels={channels} fault={state.fault} simulated={source.simulated} selected={replayed} onLive={() => setSelected(null)} onSelect={setSelected} />
+            </Lazy>
+            <Lazy>
+              <div className="grid items-start gap-4 xl:grid-cols-2">
+                <VoltageShift trials={trials} regions={regions} channels={channels} />
+                <FindingRate trials={trials} channels={channels} />
+              </div>
+            </Lazy>
+            <Lazy>
+              <FaultCombos trials={trials} regions={regions} channels={channels} />
+            </Lazy>
+            <Lazy>
+              <Pairs trials={trials} regions={regions} channels={channels} selected={shown} onSelect={setSelected} animate={!fast} />
+            </Lazy>
+            <Lazy>
+              <Pace trials={trials} channels={channels} budget={state.campaign?.budget ?? 1000} animate={!fast} />
+            </Lazy>
+            <Lazy>
+              <Evidence />
+            </Lazy>
+            <Lazy>
+              <div className="grid items-start gap-4 xl:grid-cols-[minmax(0,1fr)_19rem]">
+                <FaultProfilePanel
+                  fault={state.fault}
+                  inputPins={benchChannels.map((c) => c.pin)}
+                  outputPin={benchOutput}
+                  active={active}
+                  connected={connected}
+                  onApply={(profile, blind) => source.setFaultProfile(profile, blind)}
+                  onReset={() => source.resetFaultProfile()}
+                />
+                <BenchMap source={benchSource} lost={lost} capabilities={state.capabilities} inputPins={benchChannels.map((c) => c.pin)} outputPin={benchOutput} />
+              </div>
+
+            </Lazy>
           </>
         )}
       </main>

@@ -190,7 +190,7 @@ export function addHardware(group: THREE.Group) {
   box(group,M("#14181c"),61,8.8,185,76,1.1,51,"LCD bezel");
   box(group,M("#0b1117",.32),61,9.5,185,69,.55,44,"LCD glass");
   const displayTexture=railwayScreenTexture();
-  if(displayTexture){const display=new THREE.Mesh(new THREE.PlaneGeometry(68,43),new THREE.MeshBasicMaterial({map:displayTexture,side:THREE.DoubleSide}));display.rotation.x=-Math.PI/2;display.position.set(61,9.79,185);group.add(display);}
+  if(displayTexture){const display=new THREE.Mesh(new THREE.PlaneGeometry(68,43),new THREE.MeshBasicMaterial({map:displayTexture,side:THREE.DoubleSide,polygonOffset:true,polygonOffsetFactor:-2,polygonOffsetUnits:-2}));display.rotation.x=-Math.PI/2;display.position.set(61,10.1,185);display.renderOrder=2;group.add(display);}
   // USB and HDMI sockets along the right case edge.
   for(const z of [180.3,194.4]) { box(group,mats.silver,108,4.4,z,13,5,8,"USB port"); box(group,mats.dark,114,4.5,z,2,3.5,6); }
   box(group,mats.silver,108,4.4,165.5,13,6.5,11.2,"Ethernet port");

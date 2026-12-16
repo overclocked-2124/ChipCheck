@@ -166,6 +166,10 @@ export const initialState: State = {
 
 export const ACTIVE: CampaignStatus[] = ["running", "stopping"];
 
+// The live source repeats health, fault and campaign reads every few hundred milliseconds. An unchanged answer must not
+// re-render the whole dashboard, so those events are dropped when they say nothing new.
+const same = (a: unknown, b: unknown) => a === b || JSON.stringify(a) === JSON.stringify(b);
+
 export function reduce(state: State, event: ServerEvent): State {
   switch (event.type) {
     case "snapshot":
@@ -179,6 +183,7 @@ export function reduce(state: State, event: ServerEvent): State {
       };
     case "campaign": {
       const isNew = event.campaign.id !== state.campaign?.id;
+      if (!isNew && state.loaded && same(event.campaign, state.campaign)) return state;
       return {
         ...state,
         loaded: true,
@@ -196,6 +201,12 @@ export function reduce(state: State, event: ServerEvent): State {
       return { ...state, trials };
     }
     case "devices":
+      if (
+        state.loaded && state.lostAt === null && same(state.devices, { ...event.devices, backend: "connected" }) &&
+        (event.capabilities === undefined || same(event.capabilities, state.capabilities)) &&
+        (event.bench === undefined || event.bench === state.bench) && (event.pins === undefined || same(event.pins, state.pins)) &&
+        (event.outputPin === undefined || event.outputPin === state.outputPin)
+      ) return state;
       return {
         ...state,
         loaded: true,
@@ -212,7 +223,8 @@ export function reduce(state: State, event: ServerEvent): State {
     case "output_pin":
       return { ...state, outputPin: event.outputPin };
     case "fault":
-      return { ...state, fault: event.fault ?? state.fault };
+      if (!event.fault || same(event.fault, state.fault)) return state;
+      return { ...state, fault: event.fault };
     case "link":
       return {
         ...state,

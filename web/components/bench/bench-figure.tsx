@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useMemo, useRef, useState } from "react";
+import { RiArrowLeftSLine, RiArrowRightSLine, RiFullscreenExitLine, RiFullscreenLine, RiPauseLine, RiPlayLine } from "@remixicon/react";
 import { Button } from "@/components/base/buttons/button";
 import { Chip } from "@/components/base/badges/chip";
 import { SegmentedControl, SegmentedControlItem } from "@/components/base/segmented-control/segmented-control";
@@ -33,6 +34,11 @@ interface Props {
   replaying: boolean;
   running: boolean;
   onLive: () => void;
+  /** Ids of tests where the testing pin went dark, oldest first, and a way to show one on the bench. */
+  failedIds?: readonly number[];
+  onReview?: (id: number) => void;
+  /** Keep the signal flow going on the shown test even when no campaign is running (recorded runs). */
+  flowWhenPaused?: boolean;
 }
 
 export function BenchFigure({
@@ -44,6 +50,9 @@ export function BenchFigure({
   replaying,
   running,
   onLive,
+  failedIds = [],
+  onReview,
+  flowWhenPaused = false,
 }: Props) {
   const [fallbackReady, setFallbackReady] = useState(false);
   const scene = useMemo(() => fallbackReady ? buildScene(outputPin) : null, [fallbackReady, outputPin]);
@@ -228,47 +237,50 @@ export function BenchFigure({
           : "overflow-hidden",
       )}
     >
-      <header className="flex flex-wrap items-center justify-between gap-2 p-5 pb-3">
-        <div className="flex items-center gap-2">
-          <h2 className="text-headline-semibold">{trial ? `Live bench, test ${trial.id}` : "Live bench"}</h2>
+      <header className="flex flex-wrap items-center gap-x-4 gap-y-2 px-4 py-3">
+        <div className="flex min-w-0 items-center gap-2">
+          <h2 className="whitespace-nowrap text-headline-semibold">{trial ? `Live bench, test ${trial.id}` : "Live bench"}</h2>
           {trial && <span key={trial.outcome ?? "run"} className="animate-rise"><OutcomeChip outcome={trial.outcome} /></span>}
           {replaying && <Button variant="secondary" size="small" onClick={onLive}>Back to live</Button>}
         </div>
-        <Button
-          ref={expandButton}
-          variant="secondary"
-          size="small"
-          aria-expanded={expanded}
-          aria-controls="live-bench-content"
-          onClick={() => setExpanded(value => !value)}
-        >
-          {expanded ? "Close expanded view" : "Expand bench"}
-        </Button>
-        <div className="max-w-full overflow-x-auto">
+        <div className="max-w-full min-w-0 overflow-x-auto sm:mx-auto">
           <SegmentedControl aria-label="Zoom" selectedKeys={[view]} onSelectionChange={(keys) => { setView([...keys][0] as View); setViewRevision(n => n + 1); }}>
             {VIEWS.map(([id, label]) => <SegmentedControlItem key={id} id={id} onClick={() => { setView(id); setViewRevision(n => n + 1); }}>{label}</SegmentedControlItem>)}
           </SegmentedControl>
         </div>
-      </header>
-
-      <div className="flex flex-wrap items-center justify-between gap-3 border-t border-border-table px-5 py-3 text-caption-1-medium text-text-secondary">
-        <div className="flex flex-wrap items-center gap-x-4 gap-y-1">
-          <span className="inline-flex items-center gap-1.5"><span aria-hidden className="size-2 rounded-full bg-[#56e9ff]" /> Signal flow</span>
-          <span className="inline-flex items-center gap-1.5"><span aria-hidden className="size-2 rounded-full bg-[#ffc366]" /> Trace preview</span>
-          <span className="text-text-tertiary">
-            {inspectedPin ? `Tracing ${inspectedPin}` : running && !replaying && trial ? "Live signal view" : replaying ? "Recorded test" : "Signal view idle"}
-          </span>
+        <div className="ml-auto flex items-center gap-2">
+          {onReview ? (
+            <div className="flex items-center gap-1 text-caption-1-medium text-text-secondary" role="group" aria-label="Review failures">
+              <span className="mr-1">Failures</span>
+              <Button size="small" variant="secondary" iconOnly leadingIcon={RiArrowLeftSLine} disabled={!failedIds.length} aria-label="Previous failure" onClick={() => { const at = trial ? failedIds.findLastIndex((id) => id < trial.id) : -1; onReview(failedIds[at >= 0 ? at : failedIds.length - 1]!); }} />
+              <span className="min-w-10 text-center tabular-nums text-text-primary">{failedIds.length ? `${Math.max(0, failedIds.indexOf(trial?.id ?? -1)) + (failedIds.includes(trial?.id ?? -1) ? 1 : 0)}/${failedIds.length}` : "none"}</span>
+              <Button size="small" variant="secondary" iconOnly leadingIcon={RiArrowRightSLine} disabled={!failedIds.length} aria-label="Next failure" onClick={() => { const at = trial ? failedIds.findIndex((id) => id > trial.id) : -1; onReview(failedIds[at >= 0 ? at : 0]!); }} />
+            </div>
+          ) : null}
+          <Button
+            variant="secondary"
+            size="small"
+            iconOnly
+            leadingIcon={motionPaused || systemReduced ? RiPlayLine : RiPauseLine}
+            aria-label={systemReduced ? "Motion reduced by your system" : motionPaused ? "Resume motion" : "Pause motion"}
+            disabled={systemReduced}
+            onClick={() => setMotionPaused(value => !value)}
+            title={systemReduced ? "Motion is reduced by your system preference" : motionPaused ? "Resume motion" : "Pause motion (tests continue)"}
+          />
+          <Button
+            ref={expandButton}
+            variant="secondary"
+            size="small"
+            iconOnly
+            leadingIcon={expanded ? RiFullscreenExitLine : RiFullscreenLine}
+            aria-expanded={expanded}
+            aria-controls="live-bench-content"
+            aria-label={expanded ? "Close expanded view" : "Expand bench"}
+            title={expanded ? "Close expanded view" : "Expand bench"}
+            onClick={() => setExpanded(value => !value)}
+          />
         </div>
-        <Button
-          variant="secondary"
-          size="small"
-          disabled={systemReduced}
-          onClick={() => setMotionPaused(value => !value)}
-          title={systemReduced ? "Motion is reduced by your system preference" : "Controls visual motion only. Tests continue."}
-        >
-          {systemReduced ? "Motion reduced" : motionPaused ? "Resume motion" : "Pause motion"}
-        </Button>
-      </div>
+      </header>
 
       <div id="live-bench-content" className="relative">
         <div ref={root} data-motion-paused={reducedMotion ? "" : undefined}>
@@ -279,7 +291,7 @@ export function BenchFigure({
             channels={channels}
             trial={trial}
             inspectedPin={inspectedPin}
-            running={running && !replaying}
+            running={Boolean(trial) && (running || replaying || flowWhenPaused)}
             reducedMotion={reducedMotion}
             onInspect={setHoveredPin}
             onFallback={() => setFallbackReady(true)}
@@ -298,7 +310,13 @@ export function BenchFigure({
           <span>
             {channels.length} inputs · Testing pin <strong className="font-mono text-text-primary">{outputPin}</strong>
           </span>
-          <span>Pin routes are illustrative. Hover or select a pin to trace its route.</span>
+          <span className="flex flex-wrap items-center gap-x-3 gap-y-1">
+            <span className="inline-flex items-center gap-1.5"><span aria-hidden className="size-2 rounded-full bg-[#56e9ff]" />Signal flow</span>
+            <span className="inline-flex items-center gap-1.5"><span aria-hidden className="size-2 rounded-full bg-[#ffc366]" />Trace preview</span>
+            <span className="text-text-tertiary">
+              {inspectedPin ? `Tracing ${inspectedPin}` : running && !replaying && trial ? "Live signal view" : replaying || (flowWhenPaused && trial) ? "Recorded test" : "Signal view idle"}. Routes are illustrative.
+            </span>
+          </span>
         </div>
         <ul className="grid grid-cols-2 gap-px border-t border-border-table bg-border-table sm:grid-cols-3 md:grid-cols-6">
           {ALL_PINS.map((pin) => {

@@ -2,13 +2,13 @@
 
 import { useState } from "react";
 import { ScatterChart } from "@mui/x-charts/ScatterChart";
-import { Heatmap } from "@mui/x-charts-pro/Heatmap";
 import { useDrawingArea, useXScale, useYScale } from "@mui/x-charts/hooks";
 import type { ScatterItemIdentifier } from "@mui/x-charts/models";
 import { SegmentedControl, SegmentedControlItem } from "@/components/base/segmented-control/segmented-control";
 import { V_MAX, toDuty, type ChannelDef, type Region, type Trial } from "@/lib/contract";
 import { isFail, isJudged, windows, type Window } from "@/lib/stats";
-import { C, chartSx, useDark } from "@/components/charts/chart-theme";
+import { C, chartSx } from "@/components/charts/chart-theme";
+import { HeatGrid, type Cell } from "@/components/charts/pin-charts";
 import { Panel } from "./panel";
 
 const BANDS = 8;
@@ -134,28 +134,17 @@ function PairScatter({ x, y, judged, box, selected, onSelect, animate }: {
 }
 
 function PairHeat({ x, y, judged }: { x: ChannelDef; y: ChannelDef; judged: Trial[] }) {
-  const dark = useDark();
-  const cells = new Map<string, { n: number; f: number }>();
+  const cells = new Map<string, Cell>();
   for (const t of judged) {
-    const k = `${band(t.requested[x.key] ?? 0)},${band(t.requested[y.key] ?? 0)}`;
+    const k = `${band(t.requested[y.key] ?? 0)},${band(t.requested[x.key] ?? 0)}`;
     const c = cells.get(k) ?? { n: 0, f: 0 };
     c.n++;
     if (isFail(t)) c.f++;
     cells.set(k, c);
   }
-  const data = [...cells].map(([k, c]) => { const [i, j] = k.split(",").map(Number); return [i, j, +(c.f / c.n).toFixed(2)] as [number, number, number]; });
-  return (
-    <Heatmap
-      height={280}
-      margin={{ left: 0, right: 8, top: 8, bottom: 0 }}
-      hideLegend
-      xAxis={[{ data: bandLabels, height: 28, tickLabelInterval: (_: unknown, i: number) => i % 2 === 0 }]}
-      yAxis={[{ data: bandLabels, reverse: true, width: 38, tickLabelInterval: (_: unknown, i: number) => i % 2 === 0 }]}
-      series={[{ data, highlightScope: { highlight: "item", fade: "global" }, valueFormatter: (v) => (v === null ? "" : `${Math.round(Number(v) * 100)}% failed`) }]}
-      zAxis={[{ min: 0, max: 1, colorMap: { type: "continuous", min: 0, max: 1, color: dark ? ["#20302a", "#f87171"] : ["#e8f3ec", "#dc2626"] } }]}
-      sx={{ ...chartSx, "& .MuiHeatmap-cell": { rx: 3 } }}
-    />
-  );
+  // Rows are the Y pin's bands (top = high), columns the X pin's.
+  const rows = [...bandLabels].reverse();
+  return <HeatGrid rows={rows} cols={bandLabels} cell={(r, c) => cells.get(`${BANDS - 1 - r},${c}`) ?? null} label={`Failure share for ${x.pin} against ${y.pin}`} rowW={34} />;
 }
 
 function FailBox({ x, y }: { x: Window; y: Window }) {

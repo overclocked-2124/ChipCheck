@@ -1,0 +1,21 @@
+/* Edge-finding bench. Like components/bench, the figure's colours are materials (anatomy kit tones), not UI tokens. */
+.ab .ab-move { transition: transform var(--ab-ms, 300ms) var(--anatomy-ease); }
+.ab .ab-screw { fill: var(--anatomy-mid); }
+.ab .ab-fault { fill: var(--anatomy-red); fill-opacity: 0.38; stroke: var(--anatomy-red); stroke-width: 0.5; }
+.ab .ab-fault[data-solved] { fill-opacity: 0.72; }
+.ab .ab-fault[data-free] { fill: var(--anatomy-mid); fill-opacity: 0.25; stroke: none; }
+.ab .ab-window { fill: none; stroke: var(--anatomy-hi); stroke-width: 0.7; stroke-dasharray: 1.6 1.4; }
+.ab .ab-probe { fill: var(--anatomy-mid); }
+.ab .ab-probe[data-fail] { fill: var(--anatomy-red); }
+.ab .ab-probe[data-pass] { fill: var(--anatomy-green); }
+.ab .ab-sample { fill: var(--anatomy-lo); }
+.ab .ab-sample[data-new] { fill: var(--anatomy-hi); }
+.ab .ab-sample[data-fail] { fill: var(--anatomy-red); }
+.ab .ab-glow { fill: var(--anatomy-green); opacity: 0; filter: blur(10px); transition: opacity var(--ab-ms, 300ms) ease; }
+.ab .ab-lamp[data-state="lit"] .ab-glow { opacity: 0.55; }
+.ab .ab-lamp[data-state="lit"] .iso-top { fill: var(--anatomy-green); }
+.ab .ab-lamp[data-state="dark"] .iso-top { fill: var(--anatomy-shade-0); }
+.ab-scrub { accent-color: var(--color-accent-500, currentColor); }
+@media (prefers-reduced-motion: reduce) {
+  .ab .ab-move, .ab .ab-glow { transition: none; }
+}

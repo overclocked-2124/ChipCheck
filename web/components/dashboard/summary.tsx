@@ -44,10 +44,10 @@ export function Summary({
     : `${edges} of ${edgesTotal} range edges measured so far.`;
 
   return (
-    <section aria-label="Result" className={cx("overflow-hidden rounded-3xl border bg-background-primary-default transition-colors duration-700", failed ? "border-text-error-primary" : "border-border-button-default")}>
-      <div className="flex flex-wrap items-center justify-between gap-4 p-5">
+    <section aria-label="Result" className={cx("flex h-full flex-col overflow-hidden rounded-3xl border bg-background-primary-default transition-colors duration-700", failed ? "border-text-error-primary" : "border-border-button-default")}>
+      <div className="flex flex-col gap-2.5 p-4">
         <div className="min-w-0">
-          <h2 key={headline} className={cx("text-display-4-semibold animate-rise transition-colors", failed && "text-text-error-primary")}>{headline}</h2>
+          <h2 key={headline} className={cx("text-title-2-semibold animate-rise transition-colors", failed && "text-text-error-primary")}>{headline}</h2>
           <p className="text-body-regular text-text-secondary">{detail}</p>
         </div>
         <ol aria-label="Campaign phases" className="flex flex-wrap gap-1">
@@ -55,16 +55,16 @@ export function Summary({
             const active = running && current === phase;
             const over = s.phases[phase] > 0 && !active;
             return (
-              <li key={phase} aria-current={active ? "step" : undefined} className={cx("flex items-center gap-2 rounded-xl px-3 py-1.5 transition-colors duration-500", active ? "bg-accent-500 text-text-white" : "bg-background-secondary-default", !active && !over && "text-text-tertiary")}>
+              <li key={phase} aria-current={active ? "step" : undefined} className={cx("flex items-center gap-1.5 rounded-lg px-2.5 py-1 transition-colors duration-500", active ? "bg-accent-500 text-text-white" : "bg-background-secondary-default", !active && !over && "text-text-tertiary")}>
                 {over && <RiCheckLine aria-label="has run" className="size-4 text-(--accent-ink)" />}
-                <span className="text-body-medium">{label}</span>
+                <span className="text-caption-1-medium">{label}</span>
                 <span className="text-caption-1-medium tabular-nums">{s.phases[phase]}</span>
               </li>
             );
           })}
         </ol>
       </div>
-      <dl className="grid grid-cols-1 gap-px border-t border-border-table bg-border-table sm:grid-cols-2 xl:grid-cols-4">
+      <dl className="grid flex-1 grid-cols-2 gap-px border-t border-border-table bg-border-table">
         {s.random >= MIN_RANDOM && s.rate !== null ? (
           <Stat
             label="Share of inputs that fail"
@@ -108,11 +108,11 @@ export function Summary({
           }
         />
       </dl>
-      <p className="border-t border-border-table px-5 py-3 text-caption-1-medium text-text-secondary">
-        Input levels and failing ranges are requested drive levels in volts (code x 3.3 / 255), not measurements. Analysis is for testing pin {outputPin}.
+      <p className="border-t border-border-table px-4 py-2 text-caption-1-medium text-text-tertiary">
+        Levels are requested drive voltages (code x 3.3 / 255), not measurements. Analysis is for pin {outputPin}.
       </p>
       {s.search >= MIN_RANDOM && coverage.length > 1 && (
-        <p className="flex items-center gap-3 border-t border-border-table px-5 py-3 text-caption-1-medium text-text-secondary">
+        <p className="flex items-center gap-3 border-t border-border-table px-4 py-2 text-caption-1-medium text-text-secondary">
           <SparkLineChart data={coverage} width={90} height={24} area curve="monotoneX" color={C.accent} skipAnimation={!animate} />
           Input space explored: {s.covered} distinct combinations across {channels.length} pins (4 bands per pin)
         </p>
@@ -123,11 +123,11 @@ export function Summary({
 
 function Stat({ label, value, note, chart }: { label: string; value: string; note: string; chart?: React.ReactNode }) {
   return (
-    <div className="grid grid-cols-[minmax(0,1fr)_auto] items-end gap-x-3 gap-y-1 bg-background-primary-default p-5">
-      <dt className="col-span-2 text-body-semibold">{label}</dt>
-      <dd className="font-mono text-display-4-medium tabular-nums">{value}</dd>
-      <dd aria-hidden className="row-span-2 self-center">{chart}</dd>
-      <dd className="text-caption-1-medium text-text-secondary">{note}</dd>
+    <div className="grid grid-cols-[minmax(0,1fr)_auto] items-end gap-x-2 gap-y-0.5 bg-background-primary-default p-3">
+      <dt className="col-span-2 text-body-medium">{label}</dt>
+      <dd className="font-mono text-title-1-medium tabular-nums">{value}</dd>
+      <dd aria-hidden className="row-span-2 hidden self-center 2xl:block">{chart}</dd>
+      <dd className="col-span-2 line-clamp-2 text-caption-1-medium text-text-secondary 2xl:col-span-1">{note}</dd>
     </div>
   );
 }

@@ -53,7 +53,7 @@ export function createGlow(group: THREE.Group, interactive: THREE.Mesh[]) {
     }));
     halo.position.copy(lens.position);
     halo.position.y += 3.3;
-    halo.scale.set(13, 13, 1);
+    halo.scale.set(15, 15, 1);
     const center = new THREE.Sprite(new THREE.SpriteMaterial({
       map: coreTexture, color: hot, blending: THREE.AdditiveBlending,
       transparent: true, opacity: 0, depthWrite: false, depthTest: true, toneMapped: false,
@@ -99,8 +99,9 @@ export function createGlow(group: THREE.Group, interactive: THREE.Mesh[]) {
         moving = true;
       }
       // Perceptual response keeps low PWM levels visible while preserving zero.
-      const intensity = Math.pow(entry.level, 0.72);
-      entry.material.emissiveIntensity = intensity * 2.1;
+      // Any drive at all must read as lit: a floor keeps a 0.1 V LED visibly on, and zero stays dark.
+      const intensity = entry.level > 0.004 ? 0.32 + 0.68 * Math.pow(entry.level, 0.6) : 0;
+      entry.material.emissiveIntensity = intensity * 3.2;
       entry.halo.material.opacity = intensity * 0.85;
       entry.center.material.opacity = intensity * 0.95;
       entry.spill.material.opacity = intensity * 0.29;

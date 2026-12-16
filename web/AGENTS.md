@@ -25,3 +25,4 @@ Upgrade reminders emitted by this project's installed Next.js CLI during `next d
 <!-- END:nextjs-agent-upgrade -->
 - The bench drawing (`components/bench`) is the one exception to semantic tokens: its colours are the physical materials.
 - Charts use MUI X Charts, themed through `components/charts/chart-theme.tsx` with BoardUI tokens. The heatmap (Pro) and radial bar (Premium) charts show a watermark unless `NEXT_PUBLIC_MUI_X_LICENSE_KEY` is set.
+- The edge-finding bench on `/algorithm` (`components/algorithm`, drawn with the anatomy kit in `components/iso`) is the second exception: its tones come from the kit's `--anatomy-*` variables, switched to light with `data-theme` from `useDark()`.

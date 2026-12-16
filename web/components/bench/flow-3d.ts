@@ -7,6 +7,10 @@ type Route = {
   length: number;
   lens?: THREE.Vector3;
   phase: number;
+  /** Positions and tangents sampled once, so the animation never walks the curve again. */
+  pts: Float32Array;
+  tans: Float32Array;
+  count: number;
 };
 
 const UP = new THREE.Vector3(0, 1, 0);
@@ -26,16 +30,25 @@ export function createFlow(group: THREE.Group, interactive: THREE.Mesh[]) {
     if (!pin || !ALL_PINS.includes(pin) || !(mesh.geometry instanceof THREE.TubeGeometry) || mesh.userData.kind !== "wire") continue;
     const path = mesh.geometry.parameters.path;
     const lens = interactive.find(m => m.userData.pin === pin && m.userData.colorName);
-    routes.push({ pin, path, length: path.getLength(), lens: lens?.position.clone(), phase: 0 });
+    const length = path.getLength();
+    const count = Math.max(24, Math.ceil(length / 2.5));
+    const pts = new Float32Array(count * 3), tans = new Float32Array(count * 3);
+    const p = new THREE.Vector3(), t = new THREE.Vector3();
+    for (let i = 0; i < count; i++) {
+      path.getPointAt(i / (count - 1), p);
+      path.getTangentAt(i / (count - 1), t).normalize();
+      pts.set([p.x, p.y, p.z], i * 3);
+      tans.set([t.x, t.y, t.z], i * 3);
+    }
+    routes.push({ pin, path, length, lens: lens?.position.clone(), phase: 0, pts, tans, count });
   }
 
-  // Three instanced batches keep all moving streaks and their soft wakes inexpensive.
-  const capacity = Math.max(1, routes.length * 12);
-  const shape = new THREE.SphereGeometry(1, 10, 8);
+  // Two instanced batches keep every moving streak and its soft wake inexpensive.
+  const capacity = Math.max(1, routes.length * 8);
+  const shape = new THREE.SphereGeometry(1, 6, 4);
   const coreMat = new THREE.MeshBasicMaterial({ color: 0xffffff, toneMapped: false });
-  const tailMat = new THREE.MeshBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0.72, depthWrite: false, toneMapped: false });
   const glowMat = new THREE.MeshBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0.42, depthWrite: false, toneMapped: false });
-  const batches = [coreMat, tailMat, glowMat].map(material => {
+  const batches = [coreMat, glowMat].map(material => {
     const mesh = new THREE.InstancedMesh(shape, material, capacity);
     mesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
     mesh.frustumCulled = false;
@@ -43,7 +56,7 @@ export function createFlow(group: THREE.Group, interactive: THREE.Mesh[]) {
     root.add(mesh);
     return mesh;
   });
-  const [cores, tails, glows] = batches;
+  const [cores, glows] = batches;
   const dummy = new THREE.Object3D();
   const tint = new THREE.Color();
   const position = new THREE.Vector3();
@@ -102,9 +115,10 @@ export function createFlow(group: THREE.Group, interactive: THREE.Mesh[]) {
   function tick(seconds: number): boolean {
     let count = 0;
     function streak(mesh: THREE.InstancedMesh, index: number, route: Route, distance: number, width: number, length: number, color: THREE.Color) {
-      const u = THREE.MathUtils.clamp(distance / route.length, 0, 1);
-      route.path.getPointAt(u, position);
-      route.path.getTangentAt(u, tangent);
+      const f = THREE.MathUtils.clamp(distance / route.length, 0, 1) * (route.count - 1);
+      const i = Math.min(route.count - 2, Math.floor(f)), k = f - i, a = i * 3, b = a + 3;
+      position.set(route.pts[a]! + (route.pts[b]! - route.pts[a]!) * k, route.pts[a + 1]! + (route.pts[b + 1]! - route.pts[a + 1]!) * k, route.pts[a + 2]! + (route.pts[b + 2]! - route.pts[a + 2]!) * k);
+      tangent.set(route.tans[a]!, route.tans[a + 1]!, route.tans[a + 2]!);
       dummy.position.copy(position).addScaledVector(UP, 0.34);
       dummy.quaternion.setFromUnitVectors(UP, tangent.normalize());
       dummy.scale.set(width, length, width);
@@ -115,7 +129,7 @@ export function createFlow(group: THREE.Group, interactive: THREE.Mesh[]) {
     const elapsed = lastSeconds === undefined ? 0 : Math.max(0, Math.min(0.1, seconds - lastSeconds));
     lastSeconds = seconds;
     for (const { route, level, preview } of active) {
-      const spacing = 19;
+      const spacing = 30;
       const speed = 35 + 22 * level;
       if (!reduced) route.phase = (route.phase + elapsed * speed) % spacing;
       const phase = reduced ? 5 : route.phase;
@@ -124,7 +138,6 @@ export function createFlow(group: THREE.Group, interactive: THREE.Mesh[]) {
       for (let d = phase + 3; d < route.length - 1 && count < capacity; d += spacing) {
         const size = 0.7 + 0.3 * level;
         streak(cores!, count, route, d, 0.92 * size, 1.8 * size, coreColor);
-        streak(tails!, count, route, Math.max(0, d - 2.7), 0.42 * size, 1.5 * size, tint);
         streak(glows!, count, route, d - 0.5, 1.65 * size, 4.1 * size, tint);
         count++;
       }
@@ -175,7 +188,7 @@ export function createFlow(group: THREE.Group, interactive: THREE.Mesh[]) {
     group.remove(root);
     for (const mesh of batches) mesh.dispose();
     shape.dispose();
-    coreMat.dispose(); tailMat.dispose(); glowMat.dispose(); guideMat.dispose();
+    coreMat.dispose(); glowMat.dispose(); guideMat.dispose();
   }
 
   return { update, tick, dispose };

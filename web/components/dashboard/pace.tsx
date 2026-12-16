@@ -19,7 +19,7 @@ export function Pace({
   animate: boolean;
 }) {
   const s = stats(trials, [], channels);
-  if (s.search < MIN_RANDOM) return null;
+  if (s.search < MIN_RANDOM) return <Panel title="Failures found, compared with random testing"><p className="grid h-40 place-items-center text-center text-body-regular text-text-secondary">Appears after {MIN_RANDOM} search tests.</p></Panel>;
   const ids = s.cumulative.map((p) => p.id);
   const pace = s.rate === null ? [] : s.cumulative.map((_, i) => +(s.rate! * (i + 1)).toFixed(2));
   return (
