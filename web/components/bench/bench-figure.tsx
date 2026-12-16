@@ -19,6 +19,7 @@ import {
 import { cx } from "@/utils/cx";
 import { buildScene } from "./scene";
 import { Bench3D } from "./bench-3d";
+import type { PiData } from "./pi-screen";
 import "../iso/iso.css";
 import "./materials.css";
 
@@ -39,6 +40,8 @@ interface Props {
   onReview?: (id: number) => void;
   /** Keep the signal flow going on the shown test even when no campaign is running (recorded runs). */
   flowWhenPaused?: boolean;
+  /** What the Pi's own screen would show. */
+  piData?: PiData;
 }
 
 export function BenchFigure({
@@ -53,6 +56,7 @@ export function BenchFigure({
   failedIds = [],
   onReview,
   flowWhenPaused = false,
+  piData,
 }: Props) {
   const [fallbackReady, setFallbackReady] = useState(false);
   const scene = useMemo(() => fallbackReady ? buildScene(outputPin) : null, [fallbackReady, outputPin]);
@@ -293,6 +297,7 @@ export function BenchFigure({
             inspectedPin={inspectedPin}
             running={Boolean(trial) && (running || replaying || flowWhenPaused)}
             reducedMotion={reducedMotion}
+            piData={piData}
             onInspect={setHoveredPin}
             onFallback={() => setFallbackReady(true)}
             fallback={<div className="bench iso" data-inspecting={inspectedPin ? "" : undefined} dangerouslySetInnerHTML={markup} />}

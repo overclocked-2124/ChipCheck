@@ -29,6 +29,8 @@ AMBER = (251, 191, 36)
 BLUE = (96, 165, 250)
 
 PAGE_SECONDS = 10
+# Pages follow the wall clock (not process uptime), so the website's copy of this screen can stay in step with it.
+WALL_CLOCK_PAGES = True
 SCREENS = ("OVERVIEW", "STATE SPACE", "CONVERGENCE", "PIN MAP", "FAULT REGION", "PHASES", "LATEST", "HEALTH")
 HEALTH: list = []
 STATUS_COLOR = {"IDLE": DIM, "RUNNING": AMBER, "COMPLETED": GREEN, "FAILED": RED}
@@ -169,7 +171,7 @@ def draw(pg, screen, fonts, data: Optional[dict], rtt: Optional[float], now: flo
         f"LINK {rtt:.0f} ms" if rtt is not None else "LINK DOWN",
     ]
     screen.blit(small.render("   ".join(parts), True, DIM), (pad, fy + (fh - small.get_height()) // 2))
-    page = int(now / PAGE_SECONDS) % len(SCREENS)
+    page = int((time.time() if WALL_CLOCK_PAGES else now) / PAGE_SECONDS) % len(SCREENS)
     for k in range(len(SCREENS)):
         pg.draw.circle(screen, TEXT if k == page else LINE, (w - pad - 8 - 14 * (len(SCREENS) - 1 - k), fy + fh // 2), 4)
     nm = small.render(SCREENS[page], True, DIM)
@@ -582,8 +584,9 @@ def main() -> int:
         os.environ["SDL_VIDEODRIVER"] = "dummy"
     import pygame as pg
 
-    global PAGE_SECONDS
+    global PAGE_SECONDS, WALL_CLOCK_PAGES
     PAGE_SECONDS = args.interval
+    WALL_CLOCK_PAGES = not args.preview
     pg.init()
     pg.mouse.set_visible(False)
     size = tuple(int(v) for v in args.size.lower().split("x")) if args.size else None

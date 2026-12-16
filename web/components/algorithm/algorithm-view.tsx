@@ -13,6 +13,7 @@ import { Switch } from "@/components/base/switch/switch";
 import { Plate } from "@/components/iso/react/draw";
 import { ACTIVE, channelsForPins, initialState, reduce, type FaultProfile, type NanoPin, type Trial } from "@/lib/contract";
 import { BenchFigure } from "@/components/bench/bench-figure";
+import { buildPiData } from "@/components/bench/pi-screen";
 import { createLiveSource } from "@/lib/source";
 import { codeVolts, fromTrials, traceAt, truthSlices, type TraceState, type TraceTrial } from "@/lib/algorithm-trace";
 import RUNS from "@/lib/algorithm-runs.json";
@@ -103,20 +104,23 @@ export function AlgorithmView() {
   const trial = at >= 0 ? trials[at] ?? null : null;
   // The same step, as the physical bench: the stepped test's voltages on the LEDs and its verdict on the output lamp.
   const benchChannels = useMemo(() => channelsForPins(pins as NanoPin[]), [pins]);
-  const benchTrial: Trial | undefined = useMemo(
+  const benchAll: Trial[] = useMemo(
     () =>
-      trial
-        ? {
-            id: at + 1,
-            phase: trial.phase,
-            requested: Object.fromEntries(pins.map((p, i) => [p, codeVolts(trial.codes[i] ?? 0)])),
-            applied: null,
-            output_working: trial.fail === null ? null : !trial.fail,
-            outcome: trial.fail === null ? null : trial.fail ? "DUT_FAILURE" : "PASS",
-            timestamp: "",
-          }
-        : undefined,
-    [trial, pins, at],
+      trials.map((t, i) => ({
+        id: i + 1,
+        phase: t.phase,
+        requested: Object.fromEntries(pins.map((p, k) => [p, codeVolts(t.codes[k] ?? 0)])),
+        applied: null,
+        output_working: t.fail === null ? null : !t.fail,
+        outcome: t.fail === null ? null : t.fail ? "DUT_FAILURE" : "PASS",
+        timestamp: "",
+      })),
+    [trials, pins],
+  );
+  const benchTrial: Trial | undefined = at >= 0 ? benchAll[at] : undefined;
+  const piData = useMemo(
+    () => buildPiData(benchAll, benchTrial, { status: playing ? "running" : "completed" }, { backend: "connected", pi: "unknown", nano: "connected" }, true),
+    [benchAll, benchTrial, playing],
   );
   const failedAt = useMemo(() => trials.flatMap((t, i) => (t.fail ? [i] : [])), [trials]);
   const moveMs = reduced ? 0 : Math.round(Math.min(420, Math.max(70, (1000 / speed) * 0.8)));
@@ -226,6 +230,7 @@ export function AlgorithmView() {
         replaying={false}
         running={playing}
         flowWhenPaused
+        piData={piData}
         onLive={() => take(() => setAt(last))}
         failedIds={failedAt.map((i) => i + 1)}
         onReview={(id) => go(id - 1)}

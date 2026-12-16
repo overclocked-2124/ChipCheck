@@ -1,4 +1,5 @@
 import * as THREE from "three";
+import { SCREEN_H, SCREEN_W, drawPiScreen, emptyPi } from "./pi-screen.ts";
 import { RoundedBoxGeometry } from "three/addons/geometries/RoundedBoxGeometry.js";
 import { ALL_PINS } from "../../lib/contract.ts";
 
@@ -75,23 +76,17 @@ function label(g: THREE.Group, text: string, x: number, y: number, z: number, wi
   const tex = new THREE.CanvasTexture(canvas); tex.colorSpace = THREE.SRGBColorSpace;
   const plane = new THREE.Mesh(new THREE.PlaneGeometry(width, height), new THREE.MeshBasicMaterial({ map: tex, transparent: true, side: THREE.DoubleSide, depthWrite: false })); plane.rotation.x=-Math.PI/2; plane.position.set(x, y, z); g.add(plane);
 }
-function railwayScreenTexture() {
+/** The Pi display: a canvas texture that bench-3d repaints with the TFT's pages (see pi-screen.ts). */
+function piScreenCanvas() {
   if (typeof document === "undefined") return null;
-  const c = document.createElement("canvas"); c.width=512; c.height=320;
-  const ctx=c.getContext("2d"); if(!ctx) return null;
-  const sky=ctx.createLinearGradient(0,0,0,220); sky.addColorStop(0,"#75a6ca"); sky.addColorStop(1,"#d5d4b7"); ctx.fillStyle=sky; ctx.fillRect(0,0,512,320);
-  ctx.fillStyle="#74916d"; ctx.beginPath(); ctx.moveTo(0,205); ctx.lineTo(95,150); ctx.lineTo(180,192); ctx.lineTo(278,138); ctx.lineTo(390,194); ctx.lineTo(512,144); ctx.lineTo(512,320); ctx.lineTo(0,320); ctx.fill();
-  ctx.fillStyle="#a0a77b"; ctx.fillRect(0,214,512,106);
-  // Parallel ballast and converging rails, like a railway cab-view wallpaper.
-  ctx.strokeStyle="#6f6557"; ctx.lineWidth=28; ctx.beginPath(); ctx.moveTo(90,320); ctx.lineTo(220,213); ctx.lineTo(325,182); ctx.stroke();
-  ctx.strokeStyle="#bec1b8"; ctx.lineWidth=8; ctx.beginPath(); ctx.moveTo(74,320); ctx.lineTo(222,212); ctx.lineTo(321,182); ctx.moveTo(147,320); ctx.lineTo(244,215); ctx.lineTo(339,182); ctx.stroke();
-  ctx.strokeStyle="#514a43"; ctx.lineWidth=3; for(let i=0;i<13;i++){const y=224+i*8;ctx.beginPath();ctx.moveTo(207-i*9,y);ctx.lineTo(347+i*8,y);ctx.stroke();}
-  // Small pale locomotive silhouette on the distant track.
-  ctx.fillStyle="#d8ded9"; ctx.fillRect(304,193,65,15); ctx.fillRect(321,182,32,14); ctx.fillStyle="#293744"; ctx.fillRect(329,185,13,7); ctx.beginPath();ctx.arc(318,210,7,0,Math.PI*2);ctx.arc(357,210,7,0,Math.PI*2);ctx.fill();
-  ctx.fillStyle="rgba(19,32,42,.5)";ctx.fillRect(0,0,512,26);ctx.fillStyle="#e8f0f4";ctx.font="16px Arial";ctx.fillText("●  ◉  ▮  15:25",12,18);
-  const tex=new THREE.CanvasTexture(c);tex.colorSpace=THREE.SRGBColorSpace;return tex;
+  const canvas = document.createElement("canvas");
+  canvas.width = SCREEN_W; canvas.height = SCREEN_H;
+  const ctx = canvas.getContext("2d"); if (!ctx) return null;
+  drawPiScreen(ctx, emptyPi(), 0, 0);
+  const texture = new THREE.CanvasTexture(canvas);
+  texture.colorSpace = THREE.SRGBColorSpace; texture.generateMipmaps = false; texture.minFilter = THREE.LinearFilter; texture.anisotropy = 4;
+  return { canvas, ctx, texture };
 }
-
 const backPins: string[] = ["D12","D11","D10","D9","D8","D7","D6","D5","D4","D3","D2","GND","RST","RX0","TX1"];
 const frontPins: string[] = ["D13","3V3","AREF","A0","A1","A2","A3","A4","A5","A6","A7","5V","RST","GND","VIN"];
 
@@ -189,8 +184,8 @@ export function addHardware(group: THREE.Group) {
   box(group,M("#8d2027"),61,8,188,90,1.2,64,"case seam");
   box(group,M("#14181c"),61,8.8,185,76,1.1,51,"LCD bezel");
   box(group,M("#0b1117",.32),61,9.5,185,69,.55,44,"LCD glass");
-  const displayTexture=railwayScreenTexture();
-  if(displayTexture){const display=new THREE.Mesh(new THREE.PlaneGeometry(68,43),new THREE.MeshBasicMaterial({map:displayTexture,side:THREE.DoubleSide,polygonOffset:true,polygonOffsetFactor:-2,polygonOffsetUnits:-2}));display.rotation.x=-Math.PI/2;display.position.set(61,10.1,185);display.renderOrder=2;group.add(display);}
+  const pi=piScreenCanvas();
+  if(pi){const display=new THREE.Mesh(new THREE.PlaneGeometry(66,44),new THREE.MeshBasicMaterial({map:pi.texture,side:THREE.DoubleSide,polygonOffset:true,polygonOffsetFactor:-2,polygonOffsetUnits:-2}));display.rotation.x=-Math.PI/2;display.position.set(61,10.1,185);display.renderOrder=2;display.name="Pi display";group.add(display);group.userData.pi={...pi,display};}
   // USB and HDMI sockets along the right case edge.
   for(const z of [180.3,194.4]) { box(group,mats.silver,108,4.4,z,13,5,8,"USB port"); box(group,mats.dark,114,4.5,z,2,3.5,6); }
   box(group,mats.silver,108,4.4,165.5,13,6.5,11.2,"Ethernet port");

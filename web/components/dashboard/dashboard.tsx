@@ -14,6 +14,7 @@ import Link from "next/link";
 import { RiCpuLine } from "@remixicon/react";
 import { ChartTheme } from "@/components/charts/chart-theme";
 import { FaultWindow } from "./analytics";
+import { buildPiData } from "@/components/bench/pi-screen";
 import { Lazy, useThrottled } from "./lazy";
 import { PinHeat } from "./pin-heat";
 import { isFail, isJudged } from "@/lib/stats";
@@ -75,6 +76,7 @@ export function Dashboard() {
   const fast = state.campaign?.status === "running" && state.trials.at(-1)?.phase === "boundary";
   const replayed = state.trials.find((t) => t.id === selected);
   const shown = replayed ?? state.trials.at(-1);
+  const piData = useMemo(() => buildPiData(state.trials, shown, state.campaign, state.devices, source.simulated), [state.trials, shown, state.campaign, state.devices, source.simulated]);
   const regions = state.campaign?.regions ?? [];
   const connected = source.simulated || state.devices.backend === "connected";
   const lost = !source.simulated && state.devices.backend === "disconnected";
@@ -93,9 +95,6 @@ export function Dashboard() {
           <div className="flex flex-wrap items-center gap-3">
             <span aria-hidden className="flex size-9 items-center justify-center rounded-xl bg-accent-500 text-text-white"><RiCpuLine className="size-5" /></span>
             <h1 className="text-title-2-semibold">ChipCheck</h1>
-            <Chip color={benchSource === "nano" ? "lime" : benchSource === "backend_simulator" ? "cyan" : benchSource === "browser" ? "yellow" : "neutral"} variant="caption">
-              Source: {sourceName}{lost ? " (last known)" : ""}
-            </Chip>
           </div>
           <div className="flex flex-wrap items-center gap-2">
             {DEVICES.map(([key, label]) => {
@@ -157,6 +156,7 @@ export function Dashboard() {
                 onLive={() => setSelected(null)}
                 failedIds={trials.filter((t) => isJudged(t) && isFail(t)).map((t) => t.id)}
                 onReview={(id) => setSelected(id)}
+                piData={piData}
               />
             </div>
             <Lazy>

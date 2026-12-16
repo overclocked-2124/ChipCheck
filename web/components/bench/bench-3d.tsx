@@ -10,6 +10,7 @@ import { addSignals } from "./signals-3d";
 import { createFlow } from "./flow-3d";
 import { createGlow } from "./glow-3d";
 import { createPinLabels } from "./pin-labels";
+import { PAGE_SECONDS, SCREENS, drawPiScreen, emptyPi, type PiData } from "./pi-screen";
 
 type View = "bench" | "nano" | "controller" | "pi" | "left" | "right";
 type Props = {
@@ -21,6 +22,8 @@ type Props = {
   inspectedPin: NanoPin | null;
   running: boolean;
   reducedMotion: boolean;
+  /** What the Pi's TFT shows: the same pages as raspberry_code/pi_screen.py, drawn on the 3D screen. */
+  piData?: PiData;
   fallback: React.ReactNode;
   onFallback: () => void;
   onInspect: (pin: NanoPin | null) => void;
@@ -94,13 +97,17 @@ function addContactShadows(group: THREE.Group) {
   }
 }
 
-export function Bench3D({ view, viewRevision, outputPin, channels, trial, inspectedPin, running, reducedMotion, fallback, onFallback, onInspect }: Props) {
+export function Bench3D({ view, viewRevision, outputPin, channels, trial, inspectedPin, running, reducedMotion, piData, fallback, onFallback, onInspect }: Props) {
   const host = useRef<HTMLDivElement>(null);
-  const runtime = useRef<{ renderer: THREE.WebGLRenderer; scene: THREE.Scene; camera: THREE.PerspectiveCamera; controls: OrbitControls; group: THREE.Group; resize: ResizeObserver; interactive: THREE.Mesh[]; flow: ReturnType<typeof createFlow>; glow: ReturnType<typeof createGlow>; labels: ReturnType<typeof createPinLabels>; refresh: () => void } | null>(null);
+  const runtime = useRef<{ renderer: THREE.WebGLRenderer; scene: THREE.Scene; camera: THREE.PerspectiveCamera; controls: OrbitControls; group: THREE.Group; resize: ResizeObserver; interactive: THREE.Mesh[]; flow: ReturnType<typeof createFlow>; glow: ReturnType<typeof createGlow>; labels: ReturnType<typeof createPinLabels>; refresh: () => void; repaintPi: () => void } | null>(null);
   const [available, setAvailable] = useState<boolean | null>(null);
   const [hover, setHover] = useState<Hover | null>(null);
   const pinned = useRef(false);
   const pinnedTarget = useRef<{ pin?: NanoPin; kind: string } | null>(null);
+  const reducedRef = useRef(reducedMotion);
+  reducedRef.current = reducedMotion;
+  const piRef = useRef<PiData>(piData ?? emptyPi());
+  piRef.current = piData ?? emptyPi();
   const data = useRef({ outputPin, channels, trial, inspectedPin });
   data.current = { outputPin, channels, trial, inspectedPin };
   const viewRef = useRef(view);
@@ -193,6 +200,46 @@ export function Bench3D({ view, viewRevision, outputPin, channels, trial, inspec
     }
     function kick() { settle = 0; if (!glide) glide = requestAnimationFrame(glideStep); }
     controls.addEventListener("start", kick);
+
+    const raycaster = new THREE.Raycaster();
+    const pointer = new THREE.Vector2();
+    // The Pi display. It pages itself like the real one (every PAGE_SECONDS), a click moves on early, and it is only
+    // repainted when the page, the data or the running blink changes, at most four times a second.
+    const pi = group.userData.pi as { ctx: CanvasRenderingContext2D; texture: THREE.CanvasTexture; display: THREE.Mesh } | undefined;
+    let hold: { page: number; until: number } | null = null;
+    let shownPage = 0;
+    let piKey = "";
+    let piLast: PiData | null = null;
+    const piPaint = (force = false) => {
+      if (!pi) return false;
+      // The same wall-clock rule as pi_screen.py (page = epoch seconds / interval), so this screen turns pages together
+      // with the real one. A click picks a page by hand and holds it for 20 s, then it falls back into step.
+      const now = performance.now() / 1000, d = piRef.current;
+      if (hold && Date.now() > hold.until) hold = null;
+      const synced = Math.floor(Date.now() / 1000 / PAGE_SECONDS) % SCREENS.length;
+      const page = hold ? hold.page : synced;
+      const blink = d.status === "RUNNING" && !reducedRef.current ? Math.floor(now * 3) : 0;
+      shownPage = page;
+      const key = `${page}|${blink}`;
+      if (!force && key === piKey && d === piLast) return false;
+      piKey = key; piLast = d;
+      drawPiScreen(pi.ctx, d, page, now);
+      pi.texture.needsUpdate = true;
+      return true;
+    };
+    piPaint(true);
+    const piTimer = window.setInterval(() => { if (visible && !document.hidden && piPaint()) draw(); }, 250);
+    const piClick = (event: MouseEvent): boolean => {
+      if (!pi) return false;
+      const rect = renderer.domElement.getBoundingClientRect();
+      pointer.set(((event.clientX - rect.left) / rect.width) * 2 - 1, -((event.clientY - rect.top) / rect.height) * 2 + 1);
+      raycaster.setFromCamera(pointer, camera);
+      if (!raycaster.intersectObject(pi.display, false).length) return false;
+      hold = { page: (shownPage + 1) % SCREENS.length, until: Date.now() + 20000 };
+      piPaint(true);
+      draw();
+      return true;
+    };
     // Double-tap or double-click the bench to bring the whole view back.
     function resetView() {
       const from = { p: camera.position.clone(), t: controls.target.clone() };
@@ -251,8 +298,6 @@ export function Bench3D({ view, viewRevision, outputPin, channels, trial, inspec
     });
     resize.observe(el);
 
-    const raycaster = new THREE.Raycaster();
-    const pointer = new THREE.Vector2();
     const projectHit = (event: PointerEvent) => {
       const rect = renderer.domElement.getBoundingClientRect();
       pointer.set(((event.clientX - rect.left) / rect.width) * 2 - 1, -((event.clientY - rect.top) / rect.height) * 2 + 1);
@@ -290,6 +335,7 @@ export function Bench3D({ view, viewRevision, outputPin, channels, trial, inspec
     const onDown = (event: PointerEvent) => { downAt = [event.clientX, event.clientY]; };
     const onClick = (event: PointerEvent) => {
       if (helper.handleClick(event)) { downAt = null; kick(); return; }
+      if (!(downAt && Math.hypot(event.clientX - downAt[0], event.clientY - downAt[1]) > 5) && piClick(event)) { downAt = null; return; }
       if (downAt && Math.hypot(event.clientX - downAt[0], event.clientY - downAt[1]) > 5) { downAt = null; return; }
       downAt = null;
       const found = projectHit(event);
@@ -310,7 +356,7 @@ export function Bench3D({ view, viewRevision, outputPin, channels, trial, inspec
     renderer.domElement.addEventListener("dblclick", onDouble);
     const clearHover = () => { pinned.current = false; pinnedTarget.current = null; setHover(null); onInspect(null); };
     renderer.domElement.addEventListener("wheel", clearHover, { passive: true });
-    runtime.current = { renderer, scene, camera, controls, group, resize, interactive, flow, glow, labels, refresh };
+    runtime.current = { renderer, scene, camera, controls, group, resize, interactive, flow, glow, labels, refresh, repaintPi: () => { if (piPaint()) draw(); } };
     draw();
     return () => {
       cancelAnimationFrame(frame);
@@ -323,6 +369,7 @@ export function Bench3D({ view, viewRevision, outputPin, channels, trial, inspec
       renderer.domElement.removeEventListener("click", onClick);
       renderer.domElement.removeEventListener("dblclick", onDouble);
       cancelAnimationFrame(glide);
+      window.clearInterval(piTimer);
       controls.removeEventListener("start", kick);
       helper.dispose();
       renderer.domElement.removeEventListener("wheel", clearHover);
@@ -458,6 +505,8 @@ export function Bench3D({ view, viewRevision, outputPin, channels, trial, inspec
     state.glow.update(trial, outputPin, inspectedPin, running, reducedMotion);
     state.refresh();
   }, [trial, channels, outputPin, inspectedPin, running, reducedMotion, available]);
+
+  useEffect(() => { runtime.current?.repaintPi(); }, [piData, available]);
 
   useEffect(() => {
     if (pinned.current && pinnedTarget.current?.pin !== inspectedPin) {
