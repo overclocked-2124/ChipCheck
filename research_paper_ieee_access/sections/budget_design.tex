@@ -1,0 +1,20 @@
+\subsection{Sizing a discovery allowance}
+A reliability target can be translated into an allowance under the independent uniform baseline. Let $q$ be the desired probability of at least one discovery and let $p$ be the single-query hit probability. For $0<p<1$ and $0<q<1$, the smallest sufficient integer budget follows from the probability of observing only passes:
+\begin{equation}
+B_q=\left\lceil\frac{\log(1-q)}{\log(1-p)}\right\rceil .
+\end{equation}
+Table~\ref{tab:allowance} applies this relation to the symmetric firmware window. These are design calculations under uniform sampling with replacement. The twelve observed seeds play no part in estimating the table entries.
+
+\begin{table}[tb]\caption{Minimum uniform discovery queries for a prescribed probability of finding the centered box. Each axis admits 210 of 256 codes.}\label{tab:allowance}\centering\small
+\begin{tabular}{rrrr}\hline Inputs & $q=0.50$ & $q=0.90$ & $q=0.95$\\\hline
+4 & 2 & 4 & 5\\
+10 & 5 & 16 & 21\\
+17 & 20 & 66 & 86\\
+20 & 37 & 120 & 156\\\hline
+\end{tabular}\end{table}
+
+At seventeen inputs the sixty-query experiment ends six calls short of the analytical 90 percent target. At twenty inputs the corresponding target requires twice the experimental allowance. A single budget across dimensions therefore compares planners at the same query cost while placing them at different points on the detection curve. Comparing costs at a fixed detection target would answer a complementary engineering question. The latter design would need repeated trials at multiple budgets for planners with adaptive proposals.
+
+The table addresses only the decision to start localization. For example, a twenty-input uniform campaign designed with a 120-call discovery limit can require up to another 360 boundary probes after it finds an anchor on the eight-bit grid. With three replays its conservative total is 483 valid calls for a completed successful campaign under the stated bracket bound. A missed anchor instead ends discovery without paying the localization cost. Multiplying the maximum discovery cost by the number of campaigns would understate the required bench allocation for frequent successes.
+
+The formula also clarifies which changes matter physically. If a bench contract narrows a single coordinate's legal range while the fault codes remain legal, the fraction of allowable vectors that fail can increase. Narrowing the range until it excludes the fault has the opposite effect. A nominal midpoint supplied by engineering knowledge can outperform independent search on a centered subsystem, but the equal-width translation control shows why a change of origin must be documented. The controller's legal grid, active pins and accepted intervals are therefore needed to interpret a quoted detection probability.

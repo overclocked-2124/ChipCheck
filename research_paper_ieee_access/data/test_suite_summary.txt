@@ -1,0 +1,7 @@
+FAILED status alone is not automatically a DUT_FAILURE. ... ok
+FAIL: test_e2e_optional_confirmation_replays (test_pi_and_backend.TestEndToEndBackendToPiToMockNano.test_e2e_optional_confirmation_replays)
+AssertionError: 21 != 53
+FAIL: test_e2e_tpe_campaign_localizes_17d_nano_fault_box (test_pi_and_backend.TestEndToEndBackendToPiToMockNano.test_e2e_tpe_campaign_localizes_17d_nano_fault_box)
+AssertionError: 21 != 53
+Ran 69 tests in 29.809s
+FAILED (failures=2)

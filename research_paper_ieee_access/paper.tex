@@ -1,0 +1,22 @@
+\usepackage{graphicx,amsmath,amssymb,cite}
+\pdfinfo{/Author () /Title (Discovery and Boundary Recovery for Quantized Fault Regions)}
+\newcommand{\plotfig}[3]{\begin{figure}[tb]\centering\includegraphics[width=.98\columnwidth]{figures/#1.pdf}\caption{#2}\label{fig:#3}\end{figure}}
+\begin{document}
+\history{Research manuscript}
+\doi{}
+\vol{--}\year{--}\pubid{}
+\title{Discovery and Boundary Recovery for Quantized Fault Regions in Embedded Test Campaigns}
+\ifnamed\input{authors}\else\author{Anonymous}\address{Anonymous manuscript}\fi
+\markboth{Discovery and Boundary Recovery}{Discovery and Boundary Recovery}
+\begin{abstract}
+An embedded test controller may report a single pass or fail for a vector of pin commands. Finding a failing command and learning its operating limits then consume the same scarce resource: calls to the controller. We evaluate a two-stage procedure that stops stochastic discovery at the first failing vector and brackets each coordinate boundary on an eight-bit grid. We compare random sampling and a tree-structured Parzen estimator under matched seeds, budgets and stopping rules. Across 96 deterministic simulation campaigns with four to twenty inputs, discovery succeeded within sixty proposals in 85 campaigns. Every successful campaign recovered all planted endpoints. At seventeen inputs, random sampling found eleven of twelve regions and the adaptive sampler found ten. The test fixture admits a simpler baseline: its symmetric failure region contains the midpoint at every dimension tested. A single midpoint query therefore succeeds throughout this benchmark. A separate four-input Raspberry Pi bridge campaign used five discovery calls, three confirmation calls and sixty-one boundary probes. These results support conditional recovery of deterministic rectangular regions and quantify its cost. They also show why a positive demonstration on a centered fixture provides weak evidence for a discovery algorithm.
+\end{abstract}
+\begin{keywords}Adaptive testing, black-box optimization, embedded systems, fault localization, hardware-in-the-loop testing.\end{keywords}
+\titlepgskip=-15pt
+\maketitle
+\input{sections/method}
+\input{sections/evaluation}
+\bibliographystyle{IEEEtran}
+\bibliography{references}
+\EOD
+\end{document}

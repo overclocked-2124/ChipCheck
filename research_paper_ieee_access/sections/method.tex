@@ -1,0 +1,63 @@
+\section{Introduction}
+A technician can often reproduce a board fault at one setting while knowing little about the settings immediately around it. For an ordered input, the last failing code and its adjacent passing code are actionable measurements. A collection of failures at unrelated settings gives much weaker guidance about that transition. The distinction matters when the signal generator, transport and device must settle for each trial. Even a fast search can leave most of the bench time to boundary measurements.
+
+We study this distinction using an embedded test fixture with a known answer. A controller receives an integer for each channel and reports a binary verdict. Its firmware injects a failure when all selected codes satisfy interval predicates. A host process receives the verdict and can choose its next configuration. Only the evaluator uses the injected limits to score recovery. This arrangement permits exact checks of an inferred boundary at the resolution of a single command.
+
+Three questions motivate the investigation. How often does the host obtain its first failing configuration within a bounded number of queries? Given that configuration, how many more calls are needed to resolve all endpoints? Finally, what evidence does a correct result on a programmable bench provide about diagnosis on a physical device? Our contributions are:
+\begin{enumerate}
+\item A phase-by-phase accounting of a deployed bridge campaign, linked to the integer predicate and to the range displayed on the dashboard.
+\item A paired evaluation of discovery and conditional recovery over four dimensions of the test space ($d=4,10,17,20$), with failures to discover retained in the analysis.
+\item A midpoint control and a disconnected-region counterexample that delimit the evidence for learning and for global recovery.
+\end{enumerate}
+The next sections compare related testing objectives, formalize the query model and describe its implementation. The evaluation reports censored discovery outcomes before examining the cost and limits of boundary recovery.
+
+\section{Related work}
+\subsection{Sequential search with sparse feedback}
+Bergstra et al.~\cite{bergstra} developed density-based selection rules for optimization over structured parameter spaces. Under TPE, previous trials are partitioned by objective value and proposals are ranked using estimated densities associated with favorable and remaining observations. Optuna exposes this procedure through a sampler and an ask--tell interface~\cite{optuna}. Watanabe's analysis discusses how choices within the estimator affect its behavior~\cite{watanabe}. These studies concern optimization problems in which the observed objective often orders many configurations. Here, every valid result before the first failure has exactly the same score. Distinguishing promising locations from poor ones on this evidence is particularly difficult.
+
+Random search offers a reproducible baseline and can exploit settings in which few dimensions matter~\cite{random}. Our main fixture instead requires every coordinate to satisfy a predicate. This design permits an analytic detection probability under independent uniform sampling. It also exposes a weakness of evaluating search on a single fault family: knowledge of the shared interval center can remove the discovery problem entirely.
+
+\input{sections/extended_literature}
+
+\subsection{Interaction coverage and failure isolation}
+Combinatorial testing constructs configurations to exercise interactions among discrete inputs. Its effectiveness depends on the interaction strength and the discretization chosen~\cite{nistpaper,raunak}. A suite covering each pair of channel levels can miss a failure requiring seventeen simultaneous conditions. Conversely, one successful probe at the center of a known family gives little information about pairwise coverage elsewhere. An interaction-coverage score and a probability of hitting a high-order intersection answer different questions.
+
+Zeller and Hildebrandt~\cite{delta} use repeated execution to simplify a failing input or isolate a failure-inducing difference. We retain the failing input as a reference but change an ordered coordinate to find a threshold. The answer is an interval conditional on the other coordinates. Neither a minimal set of causal pins nor a component-level diagnosis follows directly from that operation. Table~\ref{tab:position} distinguishes the outputs of these procedures.
+\begin{table}[tb]\caption{Questions answered by different test procedures}\label{tab:position}\centering\small\begin{tabular}{ll}\hline Procedure & Principal output\\\hline
+TPE or random discovery & First failing configuration\\
+Interaction coverage & Exercised value combinations\\
+Delta debugging & Reduced failure-inducing input\\
+Coordinate bracketing & Inclusive slice endpoints\\\hline\end{tabular}\end{table}
+
+\section{Problem formulation}
+Let $x=(x_1,\ldots,x_d)$ belong to $\{0,\ldots,255\}^d$. A valid device reply gives $f(x)=1$ for a failure and zero for a pass. A missing or malformed reply supplies neither label. For the main experiment, the complete failure set is
+\begin{equation}
+{\cal F}=\prod_{j=1}^{d}\{L_j,\ldots,U_j\}.
+\label{eq:box}
+\end{equation}
+A code $x_j$ maps to $3.3x_j/255$ on the contract's nominal voltage scale. Endpoints are inclusive. The conversion is appropriate for communicating settings to the UI; the controller evaluates codes before reporting its verdict. Electrical pin behavior depends on board capabilities. A digital pin driven high or low at a threshold cannot reproduce all 256 requested average levels.
+
+A discovery budget $B$ bounds proposals. Let $T$ denote the one-based index of the first failing valid trial in a run with no rejected proposals. We report discovery by $B$, and $\min(T,B)$ for every run, assigning $B$ to misses. Exact recovery requires one reported region with every integer endpoint equal to its planted value. For a successful run with $r$ replays and $Q$ localization calls, total calls are $T+r+Q$. A budget label on the dashboard can consequently be much smaller than the number of physical executions.
+
+For independent uniform codes with replacement, the single-query failure probability and cumulative hit probability are
+\begin{equation}
+p=\prod_{j=1}^{d}\frac{U_j-L_j+1}{256},\quad P(T\le B)=1-(1-p)^B .
+\end{equation}
+Here the product denotes one normalized width per coordinate. The expectation of $T$ is $1/p$. Equal widths give $p=(210/256)^d$ for the current firmware. Figure~\ref{fig:volume} and Table~\ref{tab:design} quantify the loss of target volume as more channels participate.
+\plotfig{volume}{Analytic single-query probability under uniform independent commands. The inclusive width is 210 codes in every dimension.}{volume}
+\input{sections/tab_design}
+
+\section{Methodology}
+\subsection{From proposal to verdict}
+The browser submits a campaign to the laptop backend. The backend assigns roles to the pins, validates each proposed configuration and dispatches one trial to the Pi. The bridge translates named inputs into the ordered codes expected by the Nano. A serial reply carries the experiment identifier and the status bits. The backend polls for the corresponding result and records the phase and oracle outcome. Figure~\ref{fig:system} shows the two representations of a trial on this path.
+\plotfig{system}{A campaign sends named settings across HTTP and ordered codes over serial. The return path associates a binary result with its experiment identifier.}{system}
+The current board pool comprises D2--D13 and A2--A7. The selected indicator occupies one position in this pool, leaving seventeen inputs under the default configuration. The classic ATmega328P Nano has analog-input-only A6 and A7. Both the firmware's initial pin list and the configuration sent by the bridge require attention on that board. The twenty-dimensional experiments below exercise a software executor. Their dimension exceeds the number of physical channels in this fixture.
+
+The implemented objective is $-1$ on failure and zero on pass. Rejected configurations and invalid outcomes do not enter the sampler as successful observations. The backend asks Optuna for an integer on each coordinate and terminates discovery at the first failure. Its TPE sampler uses $\min(20,B)$ startup trials. For the first twenty trials of the present comparison the two planners therefore draw from a random startup policy. After startup, trials tied at the passing score can influence the fitted densities through the sampler's tie handling. No earlier failing observation directs discovery because a failure terminates that phase.
+
+\subsection{Localizing an anchor}
+Let $a$ be a failing anchor. For coordinate $j$, leave every other coordinate at its anchor value and query the domain endpoint zero. A failing endpoint establishes a lower bound of zero under (1). A passing endpoint and the failing anchor bracket the lower transition. Query the integer midpoint and replace whichever endpoint has the same label. Stop when the two endpoints are consecutive. The failing member is $L_j$. Repeat toward 255 for $U_j$, and start the next coordinate from the original anchor.
+
+The invariant is simple: one bracket member fails, the other passes, and a single transition lies between them. Each midpoint reduces their distance to at most the ceiling of half the previous distance. A distance of at most 255 thus requires at most eight midpoint calls after the domain endpoint probe. Both edges of each coordinate together cost at most $18d$ calls. Correctness uses deterministic replies and a contiguous interval on each queried line. Extending these slices to a global box further requires the Cartesian product assumption in (1). A connected but tilted region can have contiguous slices and still violate that final step.
+
+A replay executes the anchor again and records whether the oracle returns the same failure. The current search proceeds to localization when an anchor exists and localization is enabled; the replay fraction is reported rather than used as an acceptance threshold. An invalid boundary result can prevent publication of a complete region. These decisions matter when interpreting a campaign with intermittent serial timeouts or unstable hardware.

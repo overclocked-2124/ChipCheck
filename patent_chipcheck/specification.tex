@@ -1,0 +1,74 @@
+\documentclass[11pt,a4paper]{article}
+\usepackage[left=35mm,right=25mm,top=25mm,bottom=25mm]{geometry}
+\usepackage{amsmath}
+\usepackage[T1]{fontenc}
+\setlength{\parindent}{0pt}
+\setlength{\parskip}{.65em}
+\begin{document}
+\begin{center}
+{\small INVENTOR REVIEW DRAFT \quad / \quad UNFILED}\\[1cm]
+{\Large\bfseries Embedded test apparatus for localizing fault intervals in quantized pin commands}\\[7mm]
+Complete specification working draft\\
+Indian Form 2 structure
+\end{center}
+\section*{Applicant and inventor details}
+Applicant name, nationality and full postal address: [to be confirmed].
+
+Inventor name(s) and contribution to the subject matter claimed: [to be confirmed by the contributors].
+
+\section*{Preamble}
+The following specification particularly describes the invention and the manner in which it is to be performed.
+
+\newpage
+\section*{Field and technical problem}
+[0001] The apparatus characterizes an embedded test fixture through digitally commanded pins. A technician who reproduces a failure at one vector of settings may need the inclusive limits of that failure on each pin. A full sweep of seventeen eight-bit inputs would require $256^{17}$ settings. Repeating a trial on a board can incur a communication delay and a settling delay for every setting.
+
+[0002] An additional problem arises when a host stores a trial in engineering units while the fixture executes an ordered sequence of bytes. A reported endpoint must correspond to a reproducible command on the intended channel. Rounding a displayed nominal voltage may otherwise obscure which side of a transition was exercised.
+
+\section*{Summary}
+[0003] A host (10) associates logical inputs with an ordered set of controller pins. A bridge (20) sends an identified trial to a controller (30) that drives the pins and reports an output status. Once a valid trial returns a failing status, the host retains its command vector as an anchor. It changes one code at a time and holds the remaining codes at the anchor. For each direction, the host tests the domain endpoint and, when necessary, narrows an interval between opposite verdicts until the codes are adjacent. The resulting inclusive limits are associated with the corresponding channel.
+
+\section*{Drawings}
+[0004] Figure 1 identifies the components in the command and return paths. Figure 2 illustrates a lower-edge probe on a single coordinate. Numerals in parentheses identify corresponding components throughout this specification.
+
+\begin{center}
+\fbox{Host (10)} $\longleftrightarrow$ \fbox{Bridge (20)} $\longleftrightarrow$ \fbox{Controller (30)}\\[2mm]
+\hfill Controller (30) drives input pins (31) and indicator (32).\hfill\null\\
+{\small Figure 1. The controller returns the trial identifier and status through the bridge.}
+\end{center}
+
+\section*{Detailed embodiment}
+[0005] A host stores a contract identifying bounded, ordered input parameters. In one embodiment a Raspberry Pi provides the bridge and an Arduino Nano provides the controller. USB serial carries an ordered vector and experiment identifier. A role configuration assigns one available pin as the output indicator and the remaining selected pins as inputs. The bridge maps each logical channel to its position in the command. The controller applies the codes and waits for a settling interval. A controller reply supplies input status flags and an output flag. The host associates the result with the trial before using the verdict.
+
+[0006] A fixture may inject a repeatable fault by clearing its output flag when all active command codes lie inside specified inclusive intervals. The controller drives the indicator according to that flag. This embodiment characterizes the programmed response to input commands. The flag alone cannot establish the physical brightness of a lamp. On a board with digital-only outputs, multiple distinct requested codes can drive the same electrical state.
+
+[0007] A planner supplies legal vectors until a valid failing vector is recorded or the discovery allowance is exhausted. For eight-bit channels the integer lattice runs from 0 through 255. If engineering units cover 0 to 3.3 nominal volts, the code for reporting a setting $v$ is obtained by rounding $255v/3.3$. A stored anchor vector $a$ fixes the reference setting for every subsequent coordinate probe. Optional replays of $a$ record how often its verdict recurs.
+
+[0008] For coordinate $j$, the host substitutes zero in $a_j$ and retains every other coordinate. A failing endpoint supplies the lower limit immediately. For a passing endpoint the host keeps a passing code $p$ and a failing code $f$, initially zero and $a_j$. It queries an integer midpoint. A passing result replaces $p$, and a failing result replaces $f$. When $|f-p|=1$, $f$ is the inclusive failing limit. The host repeats the procedure from 255 for the upper limit and starts each new slice from the original anchor. An invalid probe can leave the complete region unresolved.
+
+\begin{center}
+\fbox{0 passes}\quad $\cdots$\quad \fbox{22 passes}\,|\,\fbox{23 fails}\quad $\cdots$\quad \fbox{128 fails}\\
+{\small Figure 2. Illustrative lower boundary at code 23 with the other pins held at the anchor.}
+\end{center}
+
+[0009] For example, with a failing anchor of 128 and a lower transition at 23, consecutive midpoint probes from the passing endpoint 0 are 64 (fail), 32 (fail), 16 (pass), 24 (fail), 20 (pass), 22 (pass) and 23 (fail). Adjacent codes 22 and 23 identify the last passing and first failing setting on this slice. For a deterministic product of single intervals, the pairs of limits bound the entire injected region. A disconnected interval on one axis can escape the search. On an unknown fixture the limits describe tested slices through the anchor.
+
+[0010] The host records discovery calls, optional confirmation calls and boundary calls separately. In a recorded four-input example the campaign used five discovery calls, three confirmations and 61 boundary calls. The host displayed the upper D9 failing code 185 at 2.39 nominal volts and the adjacent passing code 186 at 2.41 nominal volts. These values identify the command grid. Independent voltage measurement would require a separate sensing channel.
+
+\newpage
+\section*{Claims}
+I/We claim:
+\begin{enumerate}
+\item An embedded test apparatus comprising a host (10), a communications bridge (20) and a controller (30) coupled to a plurality of selectable input pins (31) and an output indicator (32), wherein the bridge maps named settings of an identified trial into an ordered vector of integer command codes for the selected pins, the controller applies the vector and returns an identifier and a status corresponding to a commanded state of the indicator, and the host is configured to associate the status with the trial, retain a vector having a failing status as an anchor, and determine respective lower and upper failing command codes for each selected pin by issuing through the bridge further identified trials that hold the other selected pins at their anchor codes, testing a domain endpoint for each direction and, when said endpoint passes, reducing a bracket between passing and failing codes until said codes are adjacent, the host associating each resulting inclusive failing code with its named setting.
+\item The apparatus of claim 1 wherein the controller receives a role configuration assigning one pin of a selectable pool to the output indicator and assigning an ordered subset of the remaining pins as the input pins.
+\item The apparatus of claim 1 wherein the host records a failing domain endpoint as the inclusive limit in the corresponding direction without performing intermediate probes in that direction.
+\item The apparatus of claim 1 wherein the command codes occupy an eight-bit grid and the host converts each inclusive failing code to a nominal voltage for display using a scale specified by a contract for the named setting.
+\item The apparatus of claim 1 wherein the host reissues the anchor as a confirmation trial and separately records numbers of discovery, confirmation and boundary trials.
+\item The apparatus of claim 1 wherein the controller evaluates an injected predicate comprising inclusive code intervals on the selected inputs, and drives the output indicator to its failing state when every selected input satisfies its respective interval.
+\end{enumerate}
+
+Date and signature of applicant or authorized agent: [for completion upon filing].
+\newpage
+\section*{Abstract}
+An embedded test apparatus characterizes the failing command intervals of a programmable fixture. A host sends identified trials through a bridge that maps named channel settings to ordered pin codes. A controller applies the codes and returns the trial identifier and output status. The host retains a failing vector as an anchor, varies one pin code at a time, and holds the other codes at the anchor. It probes each domain endpoint and narrows any bracket of opposite verdicts to adjacent codes. This yields inclusive per-channel limits for a deterministic rectangular fault region and avoids a sweep of the full command grid. Discovery, replay and boundary trials can be counted separately. Figure 1 shows the apparatus.
+\end{document}

@@ -1,0 +1,8 @@
+{
+  "source": "../screenshots/tpe_nano_5led_v1_s41_7dbe4bb2/dashboard.png",
+  "seed": 41,
+  "discovery": 5,
+  "confirmation": 3,
+  "boundary": 61,
+  "code_ranges": {"D3": [62,193], "D5": [78,216], "D6": [39,193], "D9": [54,185]}
+}
