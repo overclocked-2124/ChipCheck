@@ -64,6 +64,27 @@ class Poller(threading.Thread):
             time.sleep(self.interval)
 
 
+def desktop(*cmd: str) -> None:
+    """Run an X11 helper against the Pi desktop (which is mirrored onto the TFT), if there is one."""
+    import shutil
+    import subprocess
+
+    if not shutil.which(cmd[0]):
+        return
+    env = dict(os.environ, DISPLAY=os.environ.get("DISPLAY", ":0"))
+    env.setdefault("XAUTHORITY", os.path.expanduser("~/.Xauthority"))
+    try:
+        subprocess.run(cmd, env=env, timeout=5, check=False, capture_output=True)
+    except Exception:
+        pass
+
+
+def keep_panel_awake() -> None:
+    """X blanks the TFT (DPMS) after 10 idle minutes and the panel stays dark; turn that off and wake it now."""
+    desktop("xset", "s", "off", "-dpms", "s", "noblank")
+    desktop("xset", "dpms", "force", "on")
+
+
 def cpu_temp() -> Optional[float]:
     try:
         with open("/sys/class/thermal/thermal_zone0/temp") as f:
@@ -208,7 +229,7 @@ def draw(pg, screen, fonts, data: Optional[dict], rtt: Optional[float], now: flo
         y0 = inner.top + t_.get_height() + 6
         return pg.Rect(inner.left, y0, inner.width, inner.bottom - y0)
 
-    summary = f"{len(judged)} tests   {len(fails)} fails   first fail {'#' + str(first) if first is not None else '-'}"
+    summary = f"{len(judged)} tests  {len(fails)} fails  1st {'#' + str(first) if first is not None else '-'}"
 
     if page == 0:  # overview: big trial + history + tiles + convergence
         th = int(h * 0.20)
@@ -554,7 +575,7 @@ def open_display(pg, driver: Optional[str], size: Optional[tuple[int, int]]):
         try:
             pg.display.quit()
             pg.display.init()
-            flags = pg.FULLSCREEN if not size else 0
+            flags = (pg.FULLSCREEN | pg.NOFRAME) if not size else 0
             screen = pg.display.set_mode(size or (0, 0), flags)
             return screen
         except Exception as exc:
@@ -578,8 +599,12 @@ def main() -> int:
     args = ap.parse_args()
 
     fbdev = args.fb
-    if not fbdev and not args.preview and not args.driver and not args.size and os.access("/dev/fb1", os.W_OK):
-        fbdev = "/dev/fb1"
+    # Default: a borderless full-screen window on the Pi desktop. X is then the only thing drawing on the TFT, so
+    # nothing fights it (no flicker), and closing the window gives the normal desktop straight back.
+    if not fbdev and not args.preview and not args.driver and os.path.exists("/tmp/.X11-unix/X0"):
+        os.environ.setdefault("DISPLAY", ":0")
+        os.environ.setdefault("XAUTHORITY", os.path.expanduser("~/.Xauthority"))
+        args.driver = "x11"
     if args.preview or fbdev:
         os.environ["SDL_VIDEODRIVER"] = "dummy"
     import pygame as pg
@@ -604,12 +629,16 @@ def main() -> int:
         screen = pg.Surface((fw, fh))
         poller = Poller(args.url, args.token, args.poll)
         poller.start()
+        pg.mouse.set_visible(False)
+        keep_panel_awake()
         print(f"[screen] drawing to {fbdev} {fw}x{fh}", flush=True)
     elif args.preview:
         screen = pg.Surface(size or (480, 320))
         poller = None
     else:
         screen = open_display(pg, args.driver, size)
+        keep_panel_awake()
+        print(f"[screen] window on {os.environ.get('DISPLAY')} {screen.get_size()}", flush=True)
         poller = Poller(args.url, args.token, args.poll)
         poller.start()
 

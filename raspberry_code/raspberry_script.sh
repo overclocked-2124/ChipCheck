@@ -5,6 +5,7 @@ SCRIPT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
 REPO_ROOT="$(cd -- "$SCRIPT_DIR/.." && pwd)"
 
 SERIAL_PORT="/dev/ttyUSB0"
+SERIAL_PORT_SET=0
 CONFIG_PATH="$REPO_ROOT/raspberry_code/bench_config.json"
 PI_PORT="8001"
 BACKEND_PORT="8000"
@@ -42,6 +43,7 @@ while [[ $# -gt 0 ]]; do
     case "$1" in
         --serial-port)
             SERIAL_PORT="${2:?Missing value for --serial-port}"
+            SERIAL_PORT_SET=1
             shift 2
             ;;
         --config)
@@ -91,6 +93,19 @@ while [[ $# -gt 0 ]]; do
             ;;
     esac
 done
+
+# USB serial names (ttyUSB0/1) swap between boots; pick the Nano by its USB vendor unless a port was given.
+if [[ "$SERIAL_PORT_SET" -eq 0 && "$MOCK_MODE" -eq 0 ]]; then
+    for dev in /dev/ttyUSB* /dev/ttyACM*; do
+        [[ -e "$dev" ]] || continue
+        vendor="$(udevadm info -q property -n "$dev" 2>/dev/null | sed -n 's/^ID_VENDOR_ID=//p')"
+        case "$vendor" in
+            1a86|2341|2a03|0403)
+                if [[ "$vendor" != "0403" ]]; then SERIAL_PORT="$dev"; echo "[setup] Nano detected on $dev (USB $vendor)"; break; fi
+                ;;
+        esac
+    done
+fi
 
 VENV_DIR="$REPO_ROOT/.venv"
 VENV_PY="$VENV_DIR/bin/python"
