@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useMemo, useRef, useState } from "react";
-import { RiArrowLeftSLine, RiArrowRightSLine, RiFullscreenExitLine, RiFullscreenLine, RiPauseLine, RiPlayLine } from "@remixicon/react";
+import { RiArrowLeftSLine, RiArrowRightSLine, RiFullscreenExitLine, RiFullscreenLine, RiPauseLine, RiPlayLine, RiResetLeftLine } from "@remixicon/react";
 import { Button } from "@/components/base/buttons/button";
 import { Chip } from "@/components/base/badges/chip";
 import { SegmentedControl, SegmentedControlItem } from "@/components/base/segmented-control/segmented-control";
@@ -270,6 +270,15 @@ export function BenchFigure({
             disabled={systemReduced}
             onClick={() => setMotionPaused(value => !value)}
             title={systemReduced ? "Motion is reduced by your system preference" : motionPaused ? "Resume motion" : "Pause motion (tests continue)"}
+          />
+          <Button
+            variant="secondary"
+            size="small"
+            iconOnly
+            leadingIcon={RiResetLeftLine}
+            aria-label="Reset view"
+            title="Reset view"
+            onClick={() => { setView("bench"); setViewRevision(n => n + 1); }}
           />
           <Button
             ref={expandButton}

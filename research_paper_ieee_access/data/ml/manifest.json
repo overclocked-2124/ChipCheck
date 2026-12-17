@@ -1,0 +1,22 @@
+{
+  "python": "3.12.13",
+  "machine": "x86_64",
+  "numpy": "2.5.4",
+  "scipy": "1.18.1",
+  "scikit_learn": "1.9.1",
+  "profiles_per_family": 20,
+  "budgets": [
+    100,
+    250
+  ],
+  "planners": [
+    "random",
+    "tpe",
+    "sobol",
+    "local",
+    "extra_trees",
+    "subspace_gp"
+  ],
+  "peak_rss_mb": 375.04,
+  "total_runs": 1440
+}

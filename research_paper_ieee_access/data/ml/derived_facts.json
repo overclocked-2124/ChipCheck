@@ -1,0 +1,326 @@
+{
+ "disc_S0_random": [
+  1.0,
+  24.15
+ ],
+ "disc_S0_tpe": [
+  1.0,
+  29.15
+ ],
+ "disc_S0_sobol": [
+  1.0,
+  28.25
+ ],
+ "disc_S0_local": [
+  1.0,
+  28.25
+ ],
+ "disc_S0_extra_trees": [
+  1.0,
+  28.25
+ ],
+ "disc_S0_subspace_gp": [
+  1.0,
+  28.25
+ ],
+ "disc_S1_random": [
+  1.0,
+  26.45
+ ],
+ "disc_S1_tpe": [
+  1.0,
+  24.25
+ ],
+ "disc_S1_sobol": [
+  0.95,
+  42.85
+ ],
+ "disc_S1_local": [
+  0.95,
+  42.85
+ ],
+ "disc_S1_extra_trees": [
+  0.95,
+  42.85
+ ],
+ "disc_S1_subspace_gp": [
+  0.95,
+  42.85
+ ],
+ "disc_S2_random": [
+  1.0,
+  8.05
+ ],
+ "disc_S2_tpe": [
+  1.0,
+  10.35
+ ],
+ "disc_S2_sobol": [
+  1.0,
+  8.0
+ ],
+ "disc_S2_local": [
+  1.0,
+  8.0
+ ],
+ "disc_S2_extra_trees": [
+  1.0,
+  8.0
+ ],
+ "disc_S2_subspace_gp": [
+  1.0,
+  8.0
+ ],
+ "disc_S3_random": [
+  1.0,
+  7.15
+ ],
+ "disc_S3_tpe": [
+  1.0,
+  8.85
+ ],
+ "disc_S3_sobol": [
+  1.0,
+  8.6
+ ],
+ "disc_S3_local": [
+  1.0,
+  8.6
+ ],
+ "disc_S3_extra_trees": [
+  1.0,
+  8.6
+ ],
+ "disc_S3_subspace_gp": [
+  1.0,
+  8.6
+ ],
+ "disc_S4_random": [
+  1.0,
+  50.35
+ ],
+ "disc_S4_tpe": [
+  1.0,
+  48.4
+ ],
+ "disc_S4_sobol": [
+  1.0,
+  24.0
+ ],
+ "disc_S4_local": [
+  1.0,
+  24.0
+ ],
+ "disc_S4_extra_trees": [
+  1.0,
+  24.0
+ ],
+ "disc_S4_subspace_gp": [
+  1.0,
+  24.0
+ ],
+ "disc_S5_random": [
+  0.0,
+  250.0
+ ],
+ "disc_S5_tpe": [
+  0.0,
+  250.0
+ ],
+ "disc_S5_sobol": [
+  0.0,
+  250.0
+ ],
+ "disc_S5_local": [
+  0.0,
+  250.0
+ ],
+ "disc_S5_extra_trees": [
+  0.0,
+  250.0
+ ],
+ "disc_S5_subspace_gp": [
+  0.0,
+  250.0
+ ],
+ "exact_pin_recovery_100_random": 13,
+ "exact_pin_recovery_100_tpe": 10,
+ "exact_pin_recovery_100_sobol": 4,
+ "exact_pin_recovery_100_local": 16,
+ "exact_pin_recovery_100_extra_trees": 16,
+ "exact_pin_recovery_100_subspace_gp": 15,
+ "exact_pin_recovery_250_random": 20,
+ "exact_pin_recovery_250_tpe": 20,
+ "exact_pin_recovery_250_sobol": 19,
+ "exact_pin_recovery_250_local": 19,
+ "exact_pin_recovery_250_extra_trees": 19,
+ "exact_pin_recovery_250_subspace_gp": 19,
+ "s3_both_islands_100_random": 0,
+ "s3_both_islands_100_tpe": 0,
+ "s3_both_islands_100_sobol": 20,
+ "s3_both_islands_100_local": 20,
+ "s3_both_islands_100_extra_trees": 20,
+ "s3_both_islands_100_subspace_gp": 20,
+ "s3_both_islands_250_random": 0,
+ "s3_both_islands_250_tpe": 0,
+ "s3_both_islands_250_sobol": 20,
+ "s3_both_islands_250_local": 20,
+ "s3_both_islands_250_extra_trees": 20,
+ "s3_both_islands_250_subspace_gp": 20,
+ "ap_S0_100_sobol": 0.03785025,
+ "ap_S0_100_local": 0.04255735,
+ "ap_S0_100_extra_trees": 0.038866200000000004,
+ "ap_S0_100_subspace_gp": 0.0461105,
+ "ap_S0_250_sobol": 0.046782449999999996,
+ "ap_S0_250_local": 0.060669650000000006,
+ "ap_S0_250_extra_trees": 0.0617239,
+ "ap_S0_250_subspace_gp": 0.08183929999999999,
+ "ap_S1_100_sobol": 0.07003039999999999,
+ "ap_S1_100_local": 0.13602514999999998,
+ "ap_S1_100_extra_trees": 0.181596,
+ "ap_S1_100_subspace_gp": 0.6303811000000001,
+ "ap_S1_250_sobol": 0.1028975,
+ "ap_S1_250_local": 0.32517585000000004,
+ "ap_S1_250_extra_trees": 0.46377569999999996,
+ "ap_S1_250_subspace_gp": 0.8740166,
+ "ap_S2_100_sobol": 0.6517416999999999,
+ "ap_S2_100_local": 0.65030385,
+ "ap_S2_100_extra_trees": 0.6887079,
+ "ap_S2_100_subspace_gp": 0.7630892499999999,
+ "ap_S2_250_sobol": 0.78688345,
+ "ap_S2_250_local": 0.79203245,
+ "ap_S2_250_extra_trees": 0.8286906999999999,
+ "ap_S2_250_subspace_gp": 0.901014,
+ "ap_S3_100_sobol": 0.19538265000000002,
+ "ap_S3_100_local": 0.226832,
+ "ap_S3_100_extra_trees": 0.23438240000000002,
+ "ap_S3_100_subspace_gp": 0.9097097,
+ "ap_S3_250_sobol": 0.26839255,
+ "ap_S3_250_local": 0.3560515999999999,
+ "ap_S3_250_extra_trees": 0.42571535000000005,
+ "ap_S3_250_subspace_gp": 0.9831369499999999,
+ "ap_S4_100_sobol": 0.0640965,
+ "ap_S4_100_local": 0.1043956,
+ "ap_S4_100_extra_trees": 0.11030685,
+ "ap_S4_100_subspace_gp": 0.42710669999999995,
+ "ap_S4_250_sobol": 0.13295420000000002,
+ "ap_S4_250_local": 0.29292085000000007,
+ "ap_S4_250_extra_trees": 0.386176,
+ "ap_S4_250_subspace_gp": 0.84688655,
+ "pair_S1_exact_pin_recovery_local_sobol_100": [
+  0.6,
+  0.4,
+  0.8
+ ],
+ "pair_S1_exact_pin_recovery_local_sobol_250": [
+  0.0,
+  0.0,
+  0.0
+ ],
+ "pair_S1_exact_pin_recovery_subspace_gp_local_100": [
+  -0.05,
+  -0.2,
+  0.1
+ ],
+ "pair_S1_exact_pin_recovery_subspace_gp_local_250": [
+  0.0,
+  0.0,
+  0.0
+ ],
+ "pair_S1_exact_pin_recovery_extra_trees_local_100": [
+  0.0,
+  -0.2,
+  0.2
+ ],
+ "pair_S1_exact_pin_recovery_extra_trees_local_250": [
+  0.0,
+  0.0,
+  0.0
+ ],
+ "pair_S1_exact_pin_recovery_subspace_gp_tpe_100": [
+  0.25,
+  0.0,
+  0.5
+ ],
+ "pair_S1_exact_pin_recovery_subspace_gp_tpe_250": [
+  -0.05,
+  -0.15,
+  0.0
+ ],
+ "pair_S1_eval_ap_subspace_gp_local_100": [
+  0.49435595,
+  0.397591875,
+  0.5805655362500001
+ ],
+ "pair_S1_eval_ap_subspace_gp_local_250": [
+  0.5488407499999999,
+  0.46762657499999993,
+  0.6177125425
+ ],
+ "pair_S1_eval_ap_subspace_gp_extra_trees_100": [
+  0.4487851,
+  0.34836670124999985,
+  0.5397320224999999
+ ],
+ "pair_S1_eval_ap_subspace_gp_extra_trees_250": [
+  0.41024089999999996,
+  0.340566325,
+  0.4711007800000001
+ ],
+ "pair_S2_eval_ap_subspace_gp_extra_trees_100": [
+  0.07438134999999998,
+  -0.019915904999999998,
+  0.16462126874999997
+ ],
+ "pair_S2_eval_ap_subspace_gp_extra_trees_250": [
+  0.07232330000000001,
+  -0.011604171249999998,
+  0.1399713375
+ ],
+ "pair_S3_eval_ap_subspace_gp_local_100": [
+  0.6828776999999999,
+  0.6516003337499999,
+  0.70931933
+ ],
+ "pair_S3_eval_ap_subspace_gp_local_250": [
+  0.6270853500000001,
+  0.60401851125,
+  0.64835366125
+ ],
+ "pair_S3_eval_ap_subspace_gp_extra_trees_100": [
+  0.6753273,
+  0.6433379825000002,
+  0.70115807
+ ],
+ "pair_S3_eval_ap_subspace_gp_extra_trees_250": [
+  0.5574216000000001,
+  0.5274317374999999,
+  0.5852633662499999
+ ],
+ "pair_S4_eval_ap_subspace_gp_local_100": [
+  0.3227111,
+  0.18516147874999997,
+  0.45892563625
+ ],
+ "pair_S4_eval_ap_subspace_gp_local_250": [
+  0.5539657,
+  0.4887052987500001,
+  0.6106046524999998
+ ],
+ "pair_S4_eval_ap_subspace_gp_extra_trees_100": [
+  0.31679985,
+  0.18122545875,
+  0.45431034624999994
+ ],
+ "pair_S4_eval_ap_subspace_gp_extra_trees_250": [
+  0.46071055000000005,
+  0.38965820749999996,
+  0.52556609875
+ ],
+ "wall_random": 0.0306211,
+ "wall_tpe": 0.41693143,
+ "wall_sobol": 0.62309968,
+ "wall_local": 0.68926412,
+ "wall_extra_trees": 1.5683629500000003,
+ "wall_subspace_gp": 1.4914900799999997
+}

@@ -6,12 +6,13 @@ type Anchor = {
   kind: "led" | "header";
   point: THREE.Vector3;
   outward: THREE.Vector3;
+  corners: THREE.Vector3[];
   label: HTMLDivElement;
   leader: SVGLineElement;
   dot: SVGCircleElement;
 };
 type Rect = { x: number; y: number; w: number; h: number };
-type Projected = { anchor: Anchor; x: number; y: number; dx: number; dy: number };
+type Projected = { anchor: Anchor; x: number; y: number; dx: number; dy: number; footprint: Rect; extent: number };
 
 const SVG = "http://www.w3.org/2000/svg";
 const LABEL_HEIGHT = 17;
@@ -52,6 +53,12 @@ export function createPinLabels(
     point.y += kind === "led" ? 3.35 : 2.6;
     const side = kind === "led" ? (point.x < 140 ? -1 : 1) : (point.x < 162 ? -1 : 1);
     const outward = point.clone().add(new THREE.Vector3(side * 12, 0, 0));
+    mesh.geometry.computeBoundingBox();
+    const box = mesh.geometry.boundingBox!;
+    const corners: THREE.Vector3[] = [];
+    for (const x of [box.min.x, box.max.x]) for (const y of [box.min.y, box.max.y]) for (const z of [box.min.z, box.max.z]) {
+      corners.push(new THREE.Vector3(x, y, z).applyMatrix4(mesh.matrixWorld));
+    }
     const label = document.createElement("div");
     label.textContent = pin;
     Object.assign(label.style, {
@@ -71,7 +78,7 @@ export function createPinLabels(
     dot.setAttribute("fill", "#e2e8f0");
     lines.append(leader, dot);
     layer.appendChild(label);
-    anchors.push({ pin, kind, point, outward, label, leader, dot });
+    anchors.push({ pin, kind, point, outward, corners, label, leader, dot });
   }
   // Boxes approximate opaque boards and housings for low-angle occlusion.
   group.traverse(object => {
@@ -133,17 +140,32 @@ export function createPinLabels(
       if (anchor.kind === "header" && pitch < 13) continue;
       if (length < 1) { dx = x < width / 2 ? -1 : 1; dy = 0; }
       else { dx /= length; dy /= length; }
-      candidates.push({ anchor, x, y, dx, dy });
+      // At close zoom the lens occupies many pixels. Project its bounds so labels
+      // stay outside the visible material as the camera moves.
+      let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity, extent = 0;
+      for (const corner of anchor.corners) {
+        projected.copy(corner).project(camera);
+        const cx = (projected.x + 1) * width / 2;
+        const cy = (1 - projected.y) * height / 2;
+        minX = Math.min(minX, cx); maxX = Math.max(maxX, cx);
+        minY = Math.min(minY, cy); maxY = Math.max(maxY, cy);
+        extent = Math.max(extent, (cx - x) * dx + (cy - y) * dy);
+      }
+      const footprint = { x: minX, y: minY, w: maxX - minX, h: maxY - minY };
+      extent = Math.max(extent,
+        ((dx > 0 ? maxX : minX) - x) * dx + ((dy > 0 ? maxY : minY) - y) * dy);
+      candidates.push({ anchor, x, y, dx, dy, footprint, extent });
       if (anchor.kind === "led") visibleLedPins.add(anchor.pin);
     }
     // LEDs take priority over duplicate header labels when both are in view.
     candidates.sort((a, b) => Number(a.anchor.kind === "header") - Number(b.anchor.kind === "header") || a.y - b.y);
     const occupied: Rect[] = [
       { x: 0, y: 0, w: 170, h: 48 },
+      { x: width - 130, y: 0, w: 130, h: 130 },
       { x: 0, y: height - 37, w: Math.min(width, 360), h: 37 },
     ];
-    const points = candidates.map(({ x, y }) => ({ x: x - 3, y: y - 3, w: 6, h: 6 }));
-    for (const { anchor, x, y, dx, dy } of candidates) {
+    const points = candidates.map(({ footprint }) => footprint);
+    for (const { anchor, x, y, dx, dy, extent } of candidates) {
       if (anchor.kind === "header" && visibleLedPins.has(anchor.pin)) continue;
       const w = anchor.pin.length * 6.2 + 10;
       const h = LABEL_HEIGHT;
@@ -152,7 +174,7 @@ export function createPinLabels(
       let bestCost = Infinity;
       for (let lane = 0; lane < 5; lane++) {
         for (const shift of [0, 12, -12, 24, -24, 36, -36, 48, -48, 60, -60]) {
-          const offset = support + 8 + lane * 13;
+          const offset = extent + support + 8 + lane * 13;
           const rect = { x: x + dx * offset - dy * shift - w / 2, y: y + dy * offset + dx * shift - h / 2, w, h };
           if (rect.x < 3 || rect.y < 3 || rect.x + w > width - 3 || rect.y + h > height - 3) continue;
           if (occupied.some(other => intersects(rect, other)) || points.some(other => intersects(rect, other, 1))) continue;

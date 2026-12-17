@@ -1,0 +1,26 @@
+\section{Problem formulation}\label{sec:form}
+Let $x=(x_1,\ldots,x_d)$ belong to $\{0,\ldots,255\}^d$, with $d=17$ input pins for the default board. A valid device reply gives $f(x)=1$ for a failure and zero for a pass. A missing or malformed reply supplies neither label and never enters training. A code $x_j$ maps to $3.3x_j/255$ on the contract's nominal voltage scale. The conversion is meant for communicating settings to the UI; the controller evaluates codes before it reports a verdict. Electrical pin behavior depends on board capabilities, and a digital pin driven high or low at a threshold cannot reproduce all 256 requested average levels.
+
+The failure set ${\cal F}=\{x: f(x)=1\}$ is hidden. For the dense default and the legacy campaign it is one box,
+\begin{equation}
+{\cal F}=\prod_{j=1}^{d}\{L_j,\ldots,U_j\},
+\label{eq:box}
+\end{equation}
+with inclusive endpoints. The benchmark families in Table~\ref{tab:families} depart from this assumption in controlled ways: a box over a few pins, a sloped region, two disjoint regions, a noisy edge and an empty set.
+
+\begin{table}[tb]\caption{Hidden fault families. Base rate is the failure probability of one uniform draw; S2 is a Monte Carlo estimate and S4 shares the S1 geometry before label noise}\label{tab:families}\centering\small\setlength{\tabcolsep}{3pt}
+\begin{tabular}{p{0.7cm}p{4.7cm}c}\hline Family & Rule on integer codes & Base rate\\\hline
+S0 & All 17 codes in $[23,232]$ & 0.034\\
+S1 & Three random pins, each in a random 81-code window & 0.032\\
+S2 & $35a+30b+25c+25d\ge 19705$ over four random pins & 0.126\\
+S3 & Two disjoint two-pin boxes (66$\times$71 codes each) & 0.143\\
+S4 & S1 with 20\% label flips within 12 codes of a box face & ---\\
+S5 & Never fails & 0\\\hline\end{tabular}\end{table}
+
+A campaign has a budget $B$ of device calls, which bounds proposals, replays and reduction probes together. Let $T$ be the one-based index of the first failing valid call. We report discovery by $B$ and $\min(T,B)$ for every run, which assigns $B$ to misses. For independent uniform codes drawn with replacement, the single-call failure probability of a box and the cumulative hit probability are
+\begin{equation}
+p=\prod_{j\in P}\frac{U_j-L_j+1}{256},\quad P(T\le B)=1-(1-p)^B ,
+\end{equation}
+where $P$ is the set of pins the rule constrains. Each factor is the normalized width of one pin, and the expectation of $T$ is $1/p$. The dense default gives $p=(210/256)^{17}\approx 0.034$, and a sparse family with three 81-code windows gives $p=(81/256)^3\approx 0.032$.
+
+Three outcomes are scored. \emph{Discovery} is whether a failure was observed within $B$ calls. \emph{Exact pin recovery} on S1 requires that the reported pin set equal the three planted pins. For active planners the report must also be a 1-minimal reduction: it still fails and restoring any one retained pin to the passing reference makes it pass. \emph{Held-out average precision} (AP) measures how well the fitted model ranks failures ahead of passes on 4,096 fresh uniform vectors per profile. AP is not accuracy and not a calibration test, and its chance level equals the base rate in Table~\ref{tab:families}.

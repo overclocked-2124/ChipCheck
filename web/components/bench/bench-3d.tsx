@@ -10,6 +10,7 @@ import { addSignals } from "./signals-3d";
 import { createFlow } from "./flow-3d";
 import { createGlow } from "./glow-3d";
 import { createPinLabels } from "./pin-labels";
+import { addLaboratory } from "./laboratory-3d";
 import { PAGE_SECONDS, SCREENS, drawPiScreen, emptyPi, type PiData } from "./pi-screen";
 
 type View = "bench" | "nano" | "controller" | "pi" | "left" | "right";
@@ -52,7 +53,7 @@ const BOUNDS: Record<View, [number, number, number, number, number, number]> = {
 
 function fitPreset(camera: THREE.PerspectiveCamera, controls: OrbitControls, view: View) {
   const target = FOCUS[view];
-  const direction = new THREE.Vector3(35, 355, 285).normalize();
+  const direction = new THREE.Vector3(50, 210, 385).normalize();
   const right = new THREE.Vector3().crossVectors(camera.up, direction).normalize();
   const up = new THREE.Vector3().crossVectors(direction, right).normalize();
   const tan = Math.tan(THREE.MathUtils.degToRad(camera.fov / 2));
@@ -132,7 +133,7 @@ export function Bench3D({ view, viewRevision, outputPin, channels, trial, inspec
     renderer.setClearColor(0x000000, 0);
     renderer.autoClear = false; // the orientation ball draws into the same canvas after the scene
     renderer.domElement.className = "absolute inset-0 h-full w-full touch-none outline-none";
-    renderer.domElement.setAttribute("aria-label", "Interactive 3D electronics bench. Drag to orbit, scroll to zoom, right-drag to pan.");
+    renderer.domElement.setAttribute("aria-label", "Interactive 3D electronics bench. Drag to orbit above the table, scroll to zoom.");
     renderer.domElement.tabIndex = 0;
     el.appendChild(renderer.domElement);
 
@@ -142,6 +143,7 @@ export function Bench3D({ view, viewRevision, outputPin, channels, trial, inspec
     const key = new THREE.DirectionalLight(0xfff2d7, 2); key.position.set(-130, 250, 185); scene.add(key);
     const fill = new THREE.DirectionalLight(0x9acbff, 0.85); fill.position.set(250, 110, -170); scene.add(fill);
     const rim = new THREE.DirectionalLight(0xffffff, 0.65); rim.position.set(80, 170, 300); scene.add(rim);
+    const disposeLaboratory = addLaboratory(scene);
     const group = new THREE.Group(); scene.add(group);
     addHardware(group);
     addSignals(group);
@@ -155,21 +157,24 @@ export function Bench3D({ view, viewRevision, outputPin, channels, trial, inspec
     });
     const flow = createFlow(group, interactive);
     const glow = createGlow(group, interactive);
-    const camera = new THREE.PerspectiveCamera(37, 1, 2, 1800);
+    const camera = new THREE.PerspectiveCamera(37, 1, 2, 6500);
     camera.position.set(410, 340, 500);
     const controls = new OrbitControls(camera, renderer.domElement);
     controls.target.copy(FOCUS.bench);
-    // Smooth, inertial orbit. One finger turns the bench, two fingers pinch to zoom and drag to pan.
+    // Orbit stays above the table. Zoom remains centered on the selected assembly.
     controls.enableDamping = true;
     controls.dampingFactor = 0.12;
     controls.rotateSpeed = 0.85;
     controls.zoomSpeed = 0.9;
     controls.touches = { ONE: THREE.TOUCH.ROTATE, TWO: THREE.TOUCH.DOLLY_PAN };
-    controls.enablePan = true;
-    controls.zoomToCursor = true;
+    controls.enablePan = false;
+    controls.zoomToCursor = false;
     controls.minDistance = 20;
-    controls.maxDistance = 950;
-    controls.maxPolarAngle = Math.PI;
+    controls.maxDistance = 1500;
+    controls.minPolarAngle = 0;
+    controls.maxPolarAngle = Math.PI / 2 - 0.12;
+    controls.minAzimuthAngle = -Infinity;
+    controls.maxAzimuthAngle = Infinity;
     const labels = createPinLabels(el, group, interactive, camera, data.current.outputPin);
     function cameraChanged() { labels.update(); draw(); }
     controls.addEventListener("change", cameraChanged);
@@ -388,6 +393,7 @@ export function Bench3D({ view, viewRevision, outputPin, channels, trial, inspec
       const textures = new Set<THREE.Texture>();
       flow.dispose();
       glow.dispose();
+      disposeLaboratory();
       materials.forEach(material => {
         const map = (material as THREE.MeshBasicMaterial).map;
         if (map) textures.add(map);
@@ -532,11 +538,10 @@ export function Bench3D({ view, viewRevision, outputPin, channels, trial, inspec
     : hover?.kind === "resistor" ? "Resistor" : hover?.kind === "lead" ? "Lead" : "Part";
   const detail = pin === outputPin ? (trial?.output_working === true ? "Lit" : trial?.output_working === false ? "Dark" : "Waiting") : volts === undefined ? "Waiting" : `${volts.toFixed(2)} V · ${toDuty(volts)}/255 PWM`;
 
-  return <div ref={host} className="relative h-[clamp(26rem,62vw,42rem)] min-h-[26rem] w-full overflow-hidden bg-[#101723]" data-bench-3d>
+  return <div ref={host} className="relative h-[clamp(26rem,62vw,42rem)] min-h-[26rem] w-full overflow-hidden" data-bench-3d>
     {available === false && <div className="absolute inset-0 bg-background-primary-default">{fallback}</div>}
     {available !== false && <>
-      <div className="pointer-events-none absolute inset-0 bg-[radial-gradient(ellipse_at_48%_43%,rgba(95,142,199,0.14),transparent_67%)]" />
-      <p className="pointer-events-none absolute bottom-3 left-3 z-10 rounded-full border border-white/15 bg-[#121a26]/80 px-3 py-1.5 text-[11px] text-white/75">Drag to orbit · pinch or scroll to zoom · two fingers or right-drag to pan · double-tap to reset · tap a part for details</p>
+      <p className="pointer-events-none absolute bottom-3 left-3 z-10 rounded-full border border-white/15 bg-[#121a26]/80 px-3 py-1.5 text-[11px] text-white/75">Drag to orbit · pinch or scroll to zoom · double-tap to reset · tap a part for details</p>
       {hover && <div className="pointer-events-none absolute z-10 max-w-56 rounded-lg border border-white/20 bg-[#121a26]/95 px-3 py-2 text-xs text-white shadow-xl" style={{
         left: hover.x + (hover.x > (host.current?.clientWidth ?? 700) / 2 ? -14 : 14),
         transform: hover.x > (host.current?.clientWidth ?? 700) / 2 ? "translateX(-100%)" : undefined,

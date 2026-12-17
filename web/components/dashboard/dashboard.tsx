@@ -11,7 +11,6 @@ import { createSimSource } from "@/lib/sim";
 import { createLiveSource } from "@/lib/source";
 import { BenchFigure } from "@/components/bench/bench-figure";
 import Link from "next/link";
-import { RiCpuLine } from "@remixicon/react";
 import { ChartTheme } from "@/components/charts/chart-theme";
 import { FaultWindow } from "./analytics";
 import { buildPiData } from "@/components/bench/pi-screen";
@@ -90,10 +89,9 @@ export function Dashboard() {
 
   return (
     <ChartTheme>
-      <main className="mx-auto flex max-w-[1400px] flex-col gap-4 p-4 md:p-6">
+      <main className="mx-auto flex max-w-[2000px] flex-col gap-4 p-4 md:px-8 md:py-6">
         <header className="flex flex-wrap items-center justify-between gap-3">
           <div className="flex flex-wrap items-center gap-3">
-            <span aria-hidden className="flex size-9 items-center justify-center rounded-xl bg-accent-500 text-text-white"><RiCpuLine className="size-5" /></span>
             <h1 className="text-title-2-semibold">ChipCheck</h1>
           </div>
           <div className="flex flex-wrap items-center gap-2">
@@ -110,11 +108,6 @@ export function Dashboard() {
           </div>
         </header>
 
-        {source.simulated && (
-          <p className="text-body-regular text-text-secondary">
-            No backend is connected. Test values are random, the planner choice has no effect, and results are not from hardware.
-          </p>
-        )}
         {conflict && (
           <PinConflictNotice pin={conflict.pin} message={conflict.message} onKeep={() => setConflict(null)} onReset={() => changePin(conflict.pin, true)} />
         )}
@@ -130,20 +123,6 @@ export function Dashboard() {
           <Skeleton className="h-96 rounded-3xl" />
         ) : (
           <>
-            <div className="grid items-stretch gap-4 xl:grid-cols-2">
-              <Controls
-                campaign={state.campaign}
-                trials={state.trials}
-                channels={benchChannels}
-                outputPin={benchOutput}
-                ready={connected}
-                piAvailable={!source.simulated && state.devices.pi === "connected"}
-                onOutputPinChange={(pin) => changePin(pin)}
-                onStart={(request) => { setSelected(null); run(source.start(request)); }}
-                onCommand={(action) => run(source.command(action))}
-              />
-              <Summary trials={trials} campaign={state.campaign} channels={channels} outputPin={outputPin} animate={!fast} />
-            </div>
             <div>
               <BenchFigure
                 trial={staleAnalysis ? undefined : shown}
@@ -158,6 +137,20 @@ export function Dashboard() {
                 onReview={(id) => setSelected(id)}
                 piData={piData}
               />
+            </div>
+            <div className="grid items-stretch gap-4 xl:grid-cols-[minmax(0,5fr)_minmax(0,6fr)]">
+              <Controls
+                campaign={state.campaign}
+                trials={state.trials}
+                channels={benchChannels}
+                outputPin={benchOutput}
+                ready={connected}
+                piAvailable={!source.simulated && state.devices.pi === "connected"}
+                onOutputPinChange={(pin) => changePin(pin)}
+                onStart={(request) => { setSelected(null); run(source.start(request)); }}
+                onCommand={(action) => run(source.command(action))}
+              />
+              <Summary trials={trials} campaign={state.campaign} channels={channels} outputPin={outputPin} animate={!fast} />
             </div>
             <Lazy>
               <FaultWindow trials={trials} regions={regions} channels={channels} selected={shown} />

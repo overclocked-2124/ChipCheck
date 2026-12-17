@@ -82,9 +82,9 @@ export function Controls({
         )}
       </header>
 
-      <div className="grid gap-x-5 gap-y-3 sm:grid-cols-[auto_auto_minmax(0,1fr)_minmax(0,1fr)] sm:items-end">
+      <div className="grid grid-cols-2 gap-x-4 gap-y-4 items-start">
         {internal ? (
-          <div className="flex flex-col gap-1">
+          <div className="col-span-2 flex flex-col gap-1">
             <span className="text-caption-1-medium text-text-secondary">Run on (internal)</span>
             <SegmentedControl aria-label="Run on" className="self-start" isDisabled={active} selectedKeys={[mode]} onSelectionChange={(keys) => setMode([...keys][0] as Mode)}>
               <SegmentedControlItem id="simulator">Simulator</SegmentedControlItem>

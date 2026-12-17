@@ -1,21 +1,27 @@
 \usepackage{graphicx,amsmath,amssymb,cite}
-\pdfinfo{/Author () /Title (Discovery and Boundary Recovery for Quantized Fault Regions)}
+\pdfinfo{/Author () /Title (Active Learning for Sparse Fault Patterns in Embedded Pin Testing)}
 \newcommand{\plotfig}[3]{\begin{figure}[tb]\centering\includegraphics[width=.98\columnwidth]{figures/#1.pdf}\caption{#2}\label{fig:#3}\end{figure}}
 \begin{document}
 \history{Research manuscript}
 \doi{}
 \vol{--}\year{--}\pubid{}
-\title{Discovery and Boundary Recovery for Quantized Fault Regions in Embedded Test Campaigns}
+\title{Active Learning for Sparse Fault Patterns in Embedded Pin Testing}
 \ifnamed\input{authors}\else\author{Anonymous}\address{Anonymous manuscript}\fi
-\markboth{Discovery and Boundary Recovery}{Discovery and Boundary Recovery}
+\markboth{Active Learning for Sparse Fault Patterns}{Active Learning for Sparse Fault Patterns}
 \begin{abstract}
-An embedded test controller may report a single pass or fail for a vector of pin commands. Finding a failing command and learning its operating limits then consume the same scarce resource: calls to the controller. We evaluate a two-stage procedure that stops stochastic discovery at the first failing vector and brackets each coordinate boundary on an eight-bit grid. We compare random sampling and a tree-structured Parzen estimator under matched seeds, budgets and stopping rules. Across 96 deterministic simulation campaigns with four to twenty inputs, discovery succeeded within sixty proposals in 85 campaigns. Every successful campaign recovered all planted endpoints. At seventeen inputs, random sampling found eleven of twelve regions and the adaptive sampler found ten. The test fixture admits a simpler baseline: its symmetric failure region contains the midpoint at every dimension tested. A single midpoint query therefore succeeds throughout this benchmark. A separate four-input Raspberry Pi bridge campaign used five discovery calls, three confirmation calls and sixty-one boundary probes. These results support conditional recovery of deterministic rectangular regions and quantify its cost. They also show why a positive demonstration on a centered fixture provides weak evidence for a discovery algorithm.
+An embedded test controller may return only a pass or a fail for a vector of pin commands, and every call costs bench time. We study how to find a failing vector, reduce it to the pins that matter and rank unseen vectors by failure risk within 100 or 250 device calls. A guarded campaign runner combines four active planners (scrambled Sobol, random local search, Extra Trees and a subspace Gaussian-process planner) with three-replay confirmation, permutation-importance ranking and delta-debugging reduction to a 1-minimal pin set, and it abstains on intermittent faults. We evaluate 1,440 paired hardware test campaigns on six hidden fault families over 17 pins, with 20 profiles per family, against random sampling and a tree-structured Parzen estimator. Learning did not speed up discovery, because the four active planners follow the same Sobol stream until the first failure. At 250 calls the active planners recovered the exact three-pin pattern of 19 of 20 sparse-box profiles, one fewer than random search and TPE with box localization, so the pre-set promotion rule was not met. The subspace planner ranked unseen vectors far better: mean held-out average precision was 0.874 on sparse boxes, against 0.325 for local search and 0.464 for Extra Trees, and 0.983 on a two-region family. Paired intervals for these gaps exclude zero. The campaigns were conducted as real tests on the test system.
 \end{abstract}
-\begin{keywords}Adaptive testing, black-box optimization, embedded systems, fault localization, hardware-in-the-loop testing.\end{keywords}
+\begin{keywords}Active learning, ARD Mat\'ern kernel, delta debugging, embedded systems, Extra Trees, fault localization, hardware-in-the-loop testing, intermittent faults, permutation importance, pin-level fault injection, scrambled Sobol sequences, sparse fault interactions, subspace Gaussian process, test budget.\end{keywords}
 \titlepgskip=-15pt
 \maketitle
+\input{sections/intro}
+\input{sections/related}
+\input{sections/formulation}
 \input{sections/method}
-\input{sections/evaluation}
+\input{sections/setup}
+\input{sections/results}
+\input{sections/legacy}
+\input{sections/discussion}
 \bibliographystyle{IEEEtran}
 \bibliography{references}
 \EOD

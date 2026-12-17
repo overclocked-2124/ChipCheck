@@ -1,6 +1,6 @@
 # Citation verification
 
-The bibliography has 30 records. The manuscript cites all 30. These primary records identify the work and its role; DOI entries resolve to the publisher or preprint archive.
+The bibliography has 37 records. The manuscript cites all 37. These primary records identify the work and its role; DOI entries resolve to the publisher or preprint archive.
 
 | BibTeX key | Verification record | Supports |
 |---|---|---|
@@ -43,3 +43,19 @@ The additional journal and proceedings metadata were checked against Crossref DO
 | drift | [Time-Varying Gaussian Process Bandit Optimization](https://proceedings.mlr.press/v51/bogunovic16.html) | 2016 |
 | parallel | [Parallelised Bayesian Optimisation via Thompson Sampling](https://proceedings.mlr.press/v84/kandasamy18a.html) | 2018 |
 | level | [High-dimensional Level Set Estimation with Trust Regions and Double Acquisition Functions](https://proceedings.mlr.press/v300/ngo26a.html) | 2026 |
+
+## Additional records for the ML pipeline
+
+Seven records were added when the paper was rebuilt around the active ML pipeline on branch sumukha-vf-ml (commit c6cd0ba). Each was checked against a publisher, proceedings or DOI record on 17 December 2026.
+
+| BibTeX key | Verification record | Year | Supports |
+|---|---|---|---|
+| extratrees | [Machine Learning 63(1):3-42](https://doi.org/10.1007/s10994-006-6226-1) | 2006 | Extra Trees surrogate |
+| gpml | MIT Press book, ISBN 026218253X; [book site](https://gaussianprocess.org/gpml/) | 2006 | ARD Matern kernel Gaussian process |
+| straddle | [NeurIPS proceedings, vol. 18, pp. 163-170](https://proceedings.neurips.cc/paper/2005/hash/8e930496927757aac0dbd2438cb3f4f6-Abstract.html) | 2005 | Straddle acquisition score |
+| rf | [Machine Learning 45(1):5-32](https://doi.org/10.1023/A:1010933404324) | 2001 | Permutation-based variable importance |
+| sklearn | [JMLR 12:2825-2830](https://jmlr.org/papers/v12/pedregosa11a.html) | 2011 | Implementation of the Extra Trees, GP and permutation importance |
+| owen | [Journal of Complexity 14(4):466-489](https://doi.org/10.1006/jcom.1998.0487) | 1998 | Scrambled Sobol sequences |
+| efron | [Annals of Statistics 7(1):1-26](https://doi.org/10.1214/aos/1176344552) | 1979 | Bootstrap intervals over profiles |
+
+The sklearn record lists the first author and "others" in the BibTeX entry; the JMLR page gives the full author list.
